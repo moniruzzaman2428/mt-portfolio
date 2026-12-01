@@ -6,9 +6,11 @@ import GlobeLayer from "@/components/GlobeLayer"
 import CursorGlow from "@/components/CursorGlow"
 import ScrollProgress from "@/components/ScrollProgress"
 import Loader from "@/components/Loader"
+import SoundEngine from "@/components/SoundEngine"  
 import { SITE_URL, site } from "@/lib/content"
 import { siteJsonLd } from "@/lib/seo"
 import { themeInitScript } from "@/lib/theme"
+import Chatbot from "@/components/Chatbot"
 
 const title = `MT — ${site.name} | ${site.jobTitle}`
 
@@ -83,6 +85,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <CursorGlow />
         <ScrollProgress />
         <Loader />
+        <Chatbot></Chatbot>
+        <SoundEngine />
         {children}
 
         {/* Google Analytics */}

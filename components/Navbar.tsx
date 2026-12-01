@@ -6,6 +6,7 @@ import { useEffect, useState } from "react"
 import Logo from "./Logo"
 import PaletteSwitcher from "./PaletteSwitcher"
 import ThemeToggle from "./ThemeToggle"
+import SoundToggle from "./SoundToggle"
 import { site } from "@/lib/content"
 
 const href = (h: string) => `/${h}`
@@ -78,6 +79,7 @@ export default function Navbar() {
         <div className="flex items-center gap-2">
           <PaletteSwitcher />
           <ThemeToggle />
+          <SoundToggle />  
           <button
             onClick={() => setOpen((v) => !v)}
             className="glass rounded-xl p-2.5 text-white lg:hidden"

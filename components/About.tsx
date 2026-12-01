@@ -6,9 +6,9 @@ import Reveal from "./Reveal"
 import SectionTitle from "./SectionTitle"
 import SpotlightCard from "./SpotlightCard"
 import Typewriter from "./Typewriter"
-import Logo from "./Logo"
 import { Counter } from "./Hero"
 import { site } from "@/lib/content"
+import PortraitCard from "./PortraitCard"
 
 const info: { icon: LucideIcon; label: string; value: string }[] = [
   { icon: User, label: "Full Name", value: site.name },
@@ -31,20 +31,22 @@ export default function About() {
           <Reveal className="lg:col-span-2">
             <div className="mx-auto max-w-sm">
               <div className="relative">
-                <div className="bg-gradient-mt absolute -inset-1 rounded-[2rem] opacity-70 blur-xl" />
-                <div className="bg-gradient-mt relative rounded-[2rem] p-[2px]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/images/profile-hero.webp" alt={`${site.name} — ${site.jobTitle}`} width={600} height={800} loading="lazy"
-                    className="aspect-[3/4] w-full rounded-[calc(2rem-2px)] object-cover object-top" />
-                </div>
-                <div className="animate-float glass absolute -right-4 top-8 rounded-2xl p-2.5"><Logo size={44} animate={false} /></div>
+                <PortraitCard
+                  tagLabel="Hire me"
+                  tagHref="#contact"
+                  xUrl="https://x.com/yourhandle"
+                />
                 <div className="glass absolute -bottom-4 -left-4 rounded-2xl px-4 py-2.5 text-xs font-medium text-white">
                   <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />Open to work
                 </div>
               </div>
 
               <motion.a
-                href={site.resume.download} target="_blank" rel="noopener noreferrer" whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+                href={site.resume.download}
+                target="_blank"
+                rel="noopener noreferrer"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
                 className="bg-gradient-mt mt-10 flex items-center justify-center gap-2 rounded-xl py-3.5 text-sm font-semibold text-white"
               >
                 <Download size={16} /> Download CV
@@ -53,7 +55,9 @@ export default function About() {
               <div className="mt-6 grid grid-cols-2 gap-3">
                 {site.stats.map((s) => (
                   <div key={s.label} className="glass rounded-2xl p-4 text-center">
-                    <div className="text-gradient text-2xl font-extrabold"><Counter value={s.value} suffix={s.suffix} /></div>
+                    <div className="text-gradient text-2xl font-extrabold">
+                      <Counter value={s.value} suffix={s.suffix} />
+                    </div>
                     <div className="mt-1 text-[11px] uppercase tracking-widest text-white/45">{s.label}</div>
                   </div>
                 ))}
@@ -65,8 +69,11 @@ export default function About() {
           <div className="lg:col-span-3">
             <Reveal>
               <h3 className="mb-3 text-2xl font-bold text-white">{site.about.title}</h3>
-              <p className="mb-6 h-8 text-lg text-mt1"><Typewriter lines={site.about.typed} /></p>
+              <p className="mb-6 h-8 text-lg text-mt1">
+                <Typewriter lines={site.about.typed} />
+              </p>
             </Reveal>
+
             {site.about.text.map((p, i) => (
               <Reveal key={i} delay={0.05 * i}>
                 <p className="mb-5 leading-relaxed text-white/60">{p}</p>
@@ -77,7 +84,9 @@ export default function About() {
               {info.map((it, i) => (
                 <Reveal key={it.label} delay={0.05 * i}>
                   <SpotlightCard className="flex items-center gap-4 p-4">
-                    <span className="bg-gradient-mt flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white"><it.icon size={18} /></span>
+                    <span className="bg-gradient-mt flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white">
+                      <it.icon size={18} />
+                    </span>
                     <span className="min-w-0">
                       <span className="block text-[11px] uppercase tracking-widest text-white/40">{it.label}</span>
                       <span className="block truncate text-sm font-medium text-white">{it.value}</span>
@@ -93,7 +102,10 @@ export default function About() {
                 {site.about.interests.map((t, i) => {
                   const Icon = interestIcons[i % interestIcons.length]
                   return (
-                    <span key={t} className="glass inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-white/80 transition hover:border-mt1/60">
+                    <span
+                      key={t}
+                      className="glass inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm text-white/80 transition hover:border-mt1/60"
+                    >
                       <Icon size={15} className="text-mt1" /> {t}
                     </span>
                   )
@@ -105,7 +117,9 @@ export default function About() {
               <blockquote className="glass relative rounded-2xl p-6 pl-8">
                 <span className="bg-gradient-mt absolute bottom-5 left-0 top-5 w-1 rounded-full" />
                 <p className="italic leading-relaxed text-white/70">&ldquo;{site.about.quote}&rdquo;</p>
-                <footer className="mt-4 text-sm text-white/45">— {site.firstName}, {site.about.title}</footer>
+                <footer className="mt-4 text-sm text-white/45">
+                  — {site.firstName}, {site.about.title}
+                </footer>
               </blockquote>
             </Reveal>
           </div>
