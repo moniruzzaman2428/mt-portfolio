@@ -3,29 +3,114 @@
 // -> components/PortraitCard.tsx
 import { motion } from "framer-motion"
 import { ArrowRight } from "lucide-react"
-import FacePlushie from "./FacePlushie"
+import { useEffect, useState } from "react"
+import FacePlushieSoft from "./FacePlushieSoft"
 
 interface Props {
   tagHref?: string
   tagLabel?: string
   xUrl?: string
-  /** কমলা বৃত্ত আর ট্যাগের রং */
   accent?: string
-  /** true হলে স্কুইক শব্দ বন্ধ */
   muted?: boolean
 }
 
+function usePaletteAccent(fallback = "#a855f7") {
+  const [color, setColor] = useState(fallback)
+
+  useEffect(() => {
+    const read = () => {
+      const root = document.documentElement
+      const body = document.body
+      const cs = getComputedStyle(root)
+      const csBody = getComputedStyle(body)
+
+      const candidates = [
+        cs.getPropertyValue("--accent").trim(),
+        cs.getPropertyValue("--mt1").trim(),
+        cs.getPropertyValue("--primary").trim(),
+        cs.getPropertyValue("--color-primary").trim(),
+        cs.getPropertyValue("--theme-accent").trim(),
+        cs.getPropertyValue("--brand").trim(),
+        csBody.getPropertyValue("--accent").trim(),
+        csBody.getPropertyValue("--mt1").trim(),
+        csBody.getPropertyValue("--primary").trim(),
+      ]
+
+      for (const c of candidates) {
+        if (c && c !== "transparent" && c !== "initial") {
+          setColor(c)
+          return
+        }
+      }
+
+      const probe =
+        document.querySelector(".bg-gradient-mt") ||
+        document.querySelector(".text-mt1") ||
+        document.querySelector("[data-accent]")
+      if (probe) {
+        const s = getComputedStyle(probe as Element)
+        const bg = s.backgroundColor
+        const fg = s.color
+        if (fg && fg !== "rgba(0, 0, 0, 0)" && fg !== "transparent") {
+          if (probe.classList.contains("text-mt1")) {
+            setColor(rgbToHex(fg) || fallback)
+            return
+          }
+        }
+        if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
+          setColor(rgbToHex(bg) || fallback)
+          return
+        }
+      }
+    }
+
+    read()
+
+    const obs = new MutationObserver(read)
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-palette", "data-finish"],
+    })
+    obs.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme", "data-palette"],
+    })
+
+    window.addEventListener("storage", read)
+    window.addEventListener("palettechange", read)
+
+    return () => {
+      obs.disconnect()
+      window.removeEventListener("storage", read)
+      window.removeEventListener("palettechange", read)
+    }
+  }, [fallback])
+
+  return color
+}
+
+function rgbToHex(rgb: string): string | null {
+  const m = rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+  if (!m) return null
+  const h = (n: string) => Number(n).toString(16).padStart(2, "0")
+  return `#${h(m[1])}${h(m[2])}${h(m[3])}`
+}
+
+const CIRCLE_PURPLE = "#6d28d9"
+const CIRCLE_GLOW = "#7c3aed"
+
 export default function PortraitCard({
   tagHref = "#",
-  tagLabel = "Buy my template",
+  tagLabel = "Hire me",
   xUrl = "https://x.com",
-  accent = "#ff5a00",
+  accent: accentProp,
   muted = false,
 }: Props) {
+  const paletteAccent = usePaletteAccent("#a855f7")
+  const accent = accentProp ?? paletteAccent
+
   return (
-    // `glass` = সাইটের বাকি কার্ডের মতোই স্বচ্ছ ব্যাকগ্রাউন্ড, তাই সাইটের ব্যাকগ্রাউন্ডের সাথে মিশে যায়
     <div className="glass relative rounded-[2rem] px-6 pb-8 pt-10">
-      {/* খুব হালকা ডট প্যাটার্ন, কিনারায় মিলিয়ে যায় */}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 rounded-[inherit]"
@@ -37,45 +122,64 @@ export default function PortraitCard({
         }}
       />
 
-      {/* মাথার উপরটা খোলা, নিচটা বৃত্তে কাটা */}
-      <svg width="0" height="0" className="absolute" aria-hidden>
-        <defs>
-          <clipPath id="portraitClip" clipPathUnits="objectBoundingBox">
-            <rect x="-0.5" y="-0.5" width="2" height="0.85" />
-            <circle cx="0.5" cy="0.56" r="0.44" />
-          </clipPath>
-        </defs>
-      </svg>
-
       <span className="absolute left-4 top-4 h-2.5 w-2.5 rounded-full bg-white/10" />
       <span className="absolute right-4 top-4 h-2.5 w-2.5 rounded-full bg-white/10" />
 
-      <div className="relative mx-auto aspect-square w-full max-w-[420px]">
+      {/*
+        বৃত্ত আগের মতো (84%)
+        ছবি বড় + নিচ বৃত্তের বটমে পিন → মাথা উপরে বেরোয়
+      */}
+      <div className="relative mx-auto aspect-square w-full max-w-[420px] overflow-visible">
+        {/* বেগুনি বৃত্ত — সাইজ অপরিবর্তিত */}
         <div
+          aria-hidden
           className="absolute rounded-full"
           style={{
-            left: "6%",
-            top: "12%",
-            width: "88%",
-            height: "88%",
-            background: accent,
-            boxShadow: `0 0 0 1px rgba(0,0,0,0.25), 0 30px 70px -20px ${accent}66`,
+            left: "8%",
+            top: "10%",
+            width: "84%",
+            height: "84%",
+            background: `radial-gradient(circle at 42% 32%, ${CIRCLE_GLOW} 0%, ${CIRCLE_PURPLE} 50%, #4c1d95 100%)`,
+            boxShadow: `
+              0 0 0 1px rgba(0,0,0,0.3),
+              0 28px 60px -18px ${CIRCLE_PURPLE}bb
+            `,
           }}
         />
 
-        <FacePlushie muted={muted} />
+        {/*
+          অ্যাভাটার:
+          - scale বড়
+          - origin = বৃত্তের নিচ (≈ 10% + 84% = 94%)
+          - মাথা উপরে চলে যায়, কাঁধ/বুক বৃত্তে থাকে
+        */}
+        <div
+          className="absolute inset-0 overflow-visible"
+          style={{
+            transform: "scale(1.32)",
+            transformOrigin: "50% 94%",
+          }}
+        >
+          <FacePlushieSoft muted={muted} />
+        </div>
 
         <motion.a
           href={tagHref}
           initial={{ rotate: 3 }}
           whileHover={{ rotate: 0, scale: 1.04 }}
-          className="absolute -right-2 top-[3%] z-10 block"
+          className="absolute -right-1 top-[4%] z-10 block"
         >
           <span
-            className="relative block rounded-[4px] px-3.5 py-2 text-black"
-            style={{ background: accent, border: "3px solid #f5ead8", boxShadow: "0 8px 20px rgba(0,0,0,0.4)" }}
+            className="relative block rounded-[4px] px-3.5 py-2 text-black transition-colors duration-300"
+            style={{
+              background: accent,
+              border: "3px solid #f5ead8",
+              boxShadow: "0 8px 20px rgba(0,0,0,0.4)",
+            }}
           >
-            <span className="block text-[9px] font-extrabold uppercase tracking-[0.18em]">Psst.</span>
+            <span className="block text-[9px] font-extrabold uppercase tracking-[0.18em]">
+              Psst.
+            </span>
             <span className="flex items-center gap-1.5 text-[17px] font-extrabold leading-tight tracking-tight">
               {tagLabel} <ArrowRight size={16} strokeWidth={3} />
             </span>

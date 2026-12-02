@@ -34,7 +34,7 @@ export default function About() {
                 <PortraitCard
                   tagLabel="Hire me"
                   tagHref="#contact"
-                  xUrl="https://x.com/yourhandle"
+                  xUrl="https://x.com/moniruzzaman_24"
                 />
                 <div className="glass absolute -bottom-4 -left-4 rounded-2xl px-4 py-2.5 text-xs font-medium text-white">
                   <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />Open to work
