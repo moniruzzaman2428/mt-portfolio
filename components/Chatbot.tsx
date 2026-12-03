@@ -1,226 +1,217 @@
-// src/components/Chatbot.tsx
-
 "use client";
+// src/components/Chatbot.tsx
+// MT Assistant for Md Moniruzzaman Tonoy.
+// • Works in any React / Next.js + Tailwind (v3.1+) project — needs only  src/lib/chatknowlage.ts
+// • Follows the site's light / dark theme automatically (data-theme="…", class="dark", or the OS setting)
+// • Fully responsive: floating card on desktop/tablet, full-screen sheet on phones (keyboard-aware)
+// • Long links (e.g. resume URLs) are shortened and wrapped so the layout never breaks
 
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { getReply, quickReplies } from "../lib/chatknowlage";
+import { createContext, quickRepliesFor, reply, welcome } from "../lib/chatknowlage";
+import type { Action, Context, Lang } from "../lib/chatknowlage";
 
 interface Message {
   id: number;
   type: "user" | "bot";
   text: string;
   time: number;
+  actions?: Action[];
+  suggestions?: string[];
 }
 
 type Theme = "light" | "dark";
 
 const STORAGE_KEY = "mt-chatbot-v1";
 const TEASER_KEY = "mt-chatbot-teaser";
-const MAX_STORED = 60;
+const MAX_STORED = 40;
 const MAX_LENGTH = 300;
 
-const WELCOME_TEXT =
-  "আসসালামু আলাইকুম! 👋\n\nআমি Md Moniruzzaman Tonoy।\nFull Stack Developer।\nআপনি কীভাবে সাহায্য পেতে চান?";
-
-
-const THEME_ATTRS = ["data-theme", "data-mode", "data-color-scheme"];
-const THEME_STORAGE_KEYS = ["theme", "color-theme", "mt-theme"];
-
-const fromWord = (v?: string | null): Theme | null => {
-  const s = v?.toLowerCase() ?? "";
-  if (s.includes("dark")) return "dark";
-  if (s.includes("light")) return "light";
-  return null;
-};
-
-const luminanceOf = (css: string): number | null => {
-  const m = css.match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/);
-  if (!m) return null;
-  const alpha = m[4] === undefined ? 1 : parseFloat(m[4]);
-  if (alpha < 0.05) return null; // transparent — look further up
-  return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
-};
-
-const readSiteTheme = (): Theme => {
-  const root = document.documentElement;
-  const body = document.body;
-
-  for (const el of [root, body]) {
-    if (!el) continue;
-    if (el.classList.contains("dark")) return "dark";
-    if (el.classList.contains("light")) return "light";
-    for (const attr of THEME_ATTRS) {
-      const t = fromWord(el.getAttribute(attr));
-      if (t) return t;
-    }
-  }
-
-  const cs = fromWord(root.style.colorScheme);
-  if (cs) return cs;
-
-  try {
-    for (const key of THEME_STORAGE_KEYS) {
-      const t = fromWord(localStorage.getItem(key));
-      if (t) return t;
-    }
-  } catch {}
-
-  for (const el of [body, root]) {
-    if (!el) continue;
-    const lum = luminanceOf(getComputedStyle(el).backgroundColor);
-    if (lum !== null) return lum < 0.5 ? "dark" : "light";
-  }
-
+/* ───────────── theme detection ───────────── */
+function detectTheme(): Theme {
+  if (typeof document === "undefined") return "light";
+  const el = document.documentElement;
+  const attr = el.getAttribute("data-theme");
+  if (attr === "dark" || attr === "light") return attr;
+  if (el.classList.contains("dark")) return "dark";
+  if (el.classList.contains("light")) return "light";
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-};
+}
 
 function useSiteTheme(): Theme {
-  // সাইটের ডিফল্ট ডার্ক (#05060a) — তাই hydration-এর আগে ডার্ক ধরা হয়
-  const [theme, setTheme] = useState<Theme>("dark");
-
+  const [theme, setTheme] = useState<Theme>("light");
   useEffect(() => {
-    const sync = () => setTheme((prev) => {
-      const next = readSiteTheme();
-      return prev === next ? prev : next;
-    });
-    sync();
-
-    const observer = new MutationObserver(sync);
-    const opts = {
-      attributes: true,
-      attributeFilter: ["class", "style", ...THEME_ATTRS],
-    };
-    observer.observe(document.documentElement, opts);
-    if (document.body) observer.observe(document.body, opts);
-
+    const update = () => setTheme(detectTheme());
+    update();
+    const mo = new MutationObserver(update);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
-    mq?.addEventListener?.("change", sync);
-    window.addEventListener("storage", sync);
-
+    mq?.addEventListener?.("change", update);
     return () => {
-      observer.disconnect();
-      mq?.removeEventListener?.("change", sync);
-      window.removeEventListener("storage", sync);
+      mo.disconnect();
+      mq?.removeEventListener?.("change", update);
     };
   }, []);
-
   return theme;
 }
 
-/* ───────────────────────── helpers ───────────────────────── */
+/* Colour tokens + overflow safety rules (plain CSS so host-site Tailwind remaps can't invert the chat). */
+const CSS = `
+.mtc-root{
+  --c-surface:#ffffff;--c-surface2:#f6f8fc;--c-text:#0f172a;--c-muted:#5b6578;--c-faint:#8a94a8;
+  --c-border:#e2e8f0;--c-bot:#ffffff;--c-botborder:#e9eef5;--c-chip:#ffffff;--c-chipborder:#dbe2ec;
+  --c-chiphover:#f3efff;--c-input:#f6f8fc;--c-inputborder:#cbd5e1;--c-link:#2563eb;
+  --c-actionbg:#f3efff;--c-actionborder:#d9ccff;--c-actiontext:#6d28d9;--c-shadow:rgba(99,60,200,.38);
+  --c-teaser:#ffffff;--c-dotborder:#ffffff;
+}
+.mtc-root[data-mtc-theme="dark"]{
+  --c-surface:#0d1120;--c-surface2:#0a0d19;--c-text:#e7eaf6;--c-muted:#a3abc6;--c-faint:#6f7897;
+  --c-border:rgba(255,255,255,.11);--c-bot:#161c33;--c-botborder:rgba(255,255,255,.08);--c-chip:rgba(255,255,255,.06);
+  --c-chipborder:rgba(255,255,255,.15);--c-chiphover:rgba(139,92,246,.2);--c-input:rgba(255,255,255,.06);
+  --c-inputborder:rgba(255,255,255,.15);--c-link:#8ab8ff;--c-actionbg:rgba(139,92,246,.16);
+  --c-actionborder:rgba(167,139,250,.42);--c-actiontext:#c9bbff;--c-shadow:rgba(0,0,0,.65);
+  --c-teaser:#161c33;--c-dotborder:#0d1120;
+}
+.mtc-root[data-mtc-theme="dark"] .mtc-sheet{color-scheme:dark}
+.mtc-root .mtc-bubble{overflow-wrap:anywhere;word-break:break-word}
+.mtc-root .mtc-bubble a{overflow-wrap:anywhere;word-break:break-all}
+.mtc-root .mtc-log{overflow-x:hidden}
+.mtc-root .mtc-log > *{min-width:0;max-width:100%}
+@keyframes mtFadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+`;
 
-const loadMessages = (): Message[] => {
-  if (typeof window === "undefined") return [];
+/* ───────────── rich text (safe — no innerHTML) ───────────── */
+
+const RICH =
+  /(https?:\/\/[^\s)]+|[\w.+-]+@[\w-]+\.[\w.-]+|\+?880[\s-]?1[3-9]\d{2}[\s-]?\d{6}|01[3-9]\d{2}[\s-]?\d{6}|\*\*[^*]+\*\*|_[^_\n]+_)/g;
+
+/** Show long URLs as "host/path…" so they never blow up the bubble. Full URL stays in href + title. */
+const shortUrl = (u: string) => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    const x = new URL(u);
+    const path = x.pathname !== "/" ? x.pathname : "";
+    const s = x.host.replace(/^www\./, "") + path;
+    return s.length > 34 ? s.slice(0, 33) + "…" : s;
   } catch {
-    return [];
+    return u.length > 34 ? u.slice(0, 33) + "…" : u;
   }
 };
 
-const formatTime = (t: number) =>
-  new Date(t).toLocaleTimeString("bn-BD", { hour: "2-digit", minute: "2-digit" });
-
-const RICH_PATTERN =
-  /(https?:\/\/[^\s)]+|[\w.+-]+@[\w-]+\.[\w.-]+|(?:\+?88)?01[3-9]\d{2}[\s-]?\d{6}|\*\*[^*]+\*\*)/g;
-
-function renderRich(text: string, isUser: boolean): ReactNode[] {
-  const linkClass = isUser
-    ? "underline underline-offset-2 break-words text-white"
-    : "mt-link font-medium underline underline-offset-2 break-words";
-
-  return text.split(RICH_PATTERN).map((part, i) => {
+function rich(text: string): ReactNode[] {
+  const link =
+    "inline font-medium text-[color:var(--c-link)] underline underline-offset-2 hover:opacity-80 [overflow-wrap:anywhere] [word-break:break-all]";
+  return text.split(RICH).map((part, i) => {
     if (!part) return null;
     if (/^https?:\/\//.test(part))
       return (
-        <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={linkClass}>
-          {part}
+        <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={link} title={part}>
+          {shortUrl(part)}
         </a>
       );
     if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(part))
       return (
-        <a key={i} href={`mailto:${part}`} className={linkClass}>
+        <a key={i} href={`mailto:${part}`} className={link}>
           {part}
         </a>
       );
-    if (/^(?:\+?88)?01[3-9]\d{2}[\s-]?\d{6}$/.test(part)) {
-      const digits = part.replace(/[\s-]/g, "");
-      const tel = digits.startsWith("+")
-        ? digits
-        : digits.startsWith("88")
-        ? `+${digits}`
-        : `+88${digits}`;
+    if (/^(?:\+?880[\s-]?1[3-9]\d{2}|01[3-9]\d{2})[\s-]?\d{6}$/.test(part)) {
+      const d = part.replace(/\D/g, "");
       return (
-        <a key={i} href={`tel:${tel}`} className={linkClass}>
+        <a key={i} href={`tel:${d.startsWith("880") ? "+" + d : "+88" + d}`} className={link}>
           {part}
         </a>
       );
     }
-    if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={i} className="font-semibold">{part.slice(2, -2)}</strong>;
+    if (/^_[^_\n]+_$/.test(part)) return <em key={i} className="text-[color:var(--c-muted)]">{part.slice(1, -1)}</em>;
     return <span key={i}>{part}</span>;
   });
 }
 
-function BotAvatar({ size = "h-8 w-8", text = "text-[11px]" }: { size?: string; text?: string }) {
-  return (
-    <div
-      className={`${size} ${text} mt-grad-avatar flex shrink-0 items-center justify-center rounded-full font-bold text-white shadow-sm`}
-      aria-hidden
-    >
-      MT
-    </div>
-  );
-}
+const formatTime = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+const loadSaved = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const j = JSON.parse(raw);
+      return {
+        messages: (Array.isArray(j.messages) ? j.messages : []) as Message[],
+        pref: (j.pref ?? "auto") as "auto" | Lang,
+        name: j.name as string | undefined,
+      };
+    }
+  } catch {
+    /* ignore (SSR / storage blocked) */
+  }
+  return { messages: [] as Message[], pref: "auto" as "auto" | Lang, name: undefined as string | undefined };
+};
 
 const iconProps = {
   viewBox: "0 0 24 24",
   fill: "none",
   stroke: "currentColor",
-  strokeWidth: 2,
+  strokeWidth: 2.2,
   strokeLinecap: "round" as const,
   strokeLinejoin: "round" as const,
 };
 
-/* ───────────────────────── Speech Recognition ───────────────────────── */
+function Logo({ size = 32 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0">
+      <defs>
+        <linearGradient id="mtg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#3a86ff" />
+          <stop offset=".55" stopColor="#8338ec" />
+          <stop offset="1" stopColor="#ff006e" />
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="#05060a" stroke="url(#mtg)" strokeWidth="2.5" />
+      <path d="M12 44V20l9 13 9-13v24M35 20h18M44 20v24" fill="none" stroke="url(#mtg)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
-const getSpeechRecognition = (): any => {
-  if (typeof window === "undefined") return null;
-  return (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
-};
+const ACTION_CLASS =
+  "inline-block max-w-full truncate rounded-full border border-[color:var(--c-actionborder)] bg-[color:var(--c-actionbg)] px-3 py-1.5 text-xs font-semibold text-[color:var(--c-actiontext)] transition hover:opacity-80";
 
-/* ───────────────────────── component ───────────────────────── */
+/* ───────────── component ───────────── */
 
 export default function Chatbot() {
   const theme = useSiteTheme();
+  const [isOpen, setIsOpen] = useState(false); // drives the animation
+  const [mounted, setMounted] = useState(false); // keeps the window in the DOM while it animates out
+  const [messages, setMessages] = useState<Message[]>(() => loadSaved().messages);
+  const [input, setInput] = useState("");
+  const [isTyping, setIsTyping] = useState(false);
+  const [showTeaser, setShowTeaser] = useState(false);
+  const [lang, setLang] = useState<Lang>(() => {
+    const s = loadSaved();
+    if (s.pref !== "auto") return s.pref;
+    return typeof navigator !== "undefined" && navigator.language?.toLowerCase().startsWith("bn") ? "bn" : "en";
+  });
 
-  const [isOpen, setIsOpen] = useState<boolean>(false);
-  const [mounted, setMounted] = useState<boolean>(false);
-  const [messages, setMessages] = useState<Message[]>(loadMessages);
-  const [input, setInput] = useState<string>("");
-  const [isTyping, setIsTyping] = useState<boolean>(false);
-  const [showTeaser, setShowTeaser] = useState<boolean>(false);
-
-  // Voice input states
-  const [isListening, setIsListening] = useState(false);
-  const [speechSupported, setSpeechSupported] = useState(false);
-  const [speechError, setSpeechError] = useState<string | null>(null);
-
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const idRef = useRef<number>(Date.now());
+  const ctx = useRef<Context | null>(null);
+  const prefRef = useRef<"auto" | Lang>(loadSaved().pref);
+  const nameRef = useRef<string | undefined>(loadSaved().name);
+  const idRef = useRef(Date.now());
   const timers = useRef<number[]>([]);
   const closeTimer = useRef<number | undefined>(undefined);
-  const recognitionRef = useRef<any>(null);
-
-  const later = (fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    timers.current.push(id);
-    return id;
-  };
+  const rootRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const nextId = () => ++idRef.current;
+  const t = (bn: string, en: string) => (lang === "bn" ? bn : en);
+
+  const getCtx = (): Context => {
+    if (!ctx.current) {
+      const c = createContext(lang);
+      c.pref = prefRef.current;
+      c.name = nameRef.current;
+      ctx.current = c;
+    }
+    return ctx.current;
+  };
 
   const openChat = () => {
     window.clearTimeout(closeTimer.current);
@@ -230,155 +221,99 @@ export default function Chatbot() {
   };
   const closeChat = () => {
     setIsOpen(false);
-    stopListening();
     closeTimer.current = window.setTimeout(() => setMounted(false), 320);
   };
-  const toggleChat = () => (isOpen ? closeChat() : openChat());
 
-  // Check speech support
-  useEffect(() => {
-    const SpeechRecognition = getSpeechRecognition();
-    setSpeechSupported(!!SpeechRecognition);
-  }, []);
-
-  // Initialize recognition
-  useEffect(() => {
-    const SpeechRecognition = getSpeechRecognition();
-    if (!SpeechRecognition) return;
-
-    const recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = "bn-BD";
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart = () => {
-      setIsListening(true);
-      setSpeechError(null);
-    };
-
-    recognition.onresult = (event: any) => {
-      let transcript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        transcript += event.results[i][0].transcript;
-      }
-      setInput(transcript.trim());
-
-      if (event.results[event.results.length - 1].isFinal) {
-        const finalText = transcript.trim();
-        if (finalText) {
-          later(() => {
-            sendMessage(finalText);
-          }, 400);
-        }
-      }
-    };
-
-    recognition.onerror = (event: any) => {
-      console.warn("Speech recognition error:", event.error);
-      setIsListening(false);
-
-      if (event.error === "not-allowed") {
-        setSpeechError("মাইক্রোফোনের অনুমতি দিন");
-      } else if (event.error === "no-speech") {
-        setSpeechError("কোনো কথা শোনা যায়নি");
-      } else if (event.error === "network") {
-        setSpeechError("নেটওয়ার্ক সমস্যা");
-      } else {
-        setSpeechError("ভয়েস ইনপুট ব্যর্থ");
-      }
-
-      later(() => setSpeechError(null), 3000);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognitionRef.current = recognition;
-
-    return () => {
-      try {
-        recognition.stop();
-      } catch {}
-    };
-  }, []);
-
-  const startListening = () => {
-    if (!recognitionRef.current || isListening || isTyping) return;
-
-    setSpeechError(null);
-    setInput("");
-
-    try {
-      recognitionRef.current.lang = "bn-BD";
-      recognitionRef.current.start();
-    } catch (err) {
-      console.error(err);
-      setSpeechError("ভয়েস শুরু করা যায়নি");
-      later(() => setSpeechError(null), 3000);
-    }
-  };
-
-  const stopListening = () => {
-    if (recognitionRef.current && isListening) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-    }
-    setIsListening(false);
-  };
-
-  const toggleListening = () => {
-    if (isListening) stopListening();
-    else startListening();
-  };
-
+  /* welcome on first open */
   useEffect(() => {
     if (isOpen && messages.length === 0) {
-      setMessages([{ id: nextId(), type: "bot", text: WELCOME_TEXT, time: Date.now() }]);
+      const w = welcome(getCtx());
+      setMessages([{ id: nextId(), type: "bot", text: w.text, time: Date.now(), suggestions: w.suggestions }]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, messages.length]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_STORED)));
-    } catch {}
-  }, [messages]);
-
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [messages, isTyping, isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const id = window.setTimeout(() => inputRef.current?.focus(), 250);
-    return () => window.clearTimeout(id);
   }, [isOpen]);
 
+  /* remember the conversation */
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ messages: messages.slice(-MAX_STORED), pref: prefRef.current, name: ctx.current?.name ?? nameRef.current })
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [messages, lang]);
+
+  /* auto scroll */
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, isTyping, isOpen]);
+
+  /* focus + Esc */
   useEffect(() => {
     if (!isOpen) return;
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && closeChat();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const id = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 350);
+    const onEsc = (e: globalThis.KeyboardEvent) => e.key === "Escape" && closeChat();
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener("keydown", onEsc);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
+  /* phones: lock page scroll behind the sheet + follow the on-screen keyboard (visualViewport) */
+  useEffect(() => {
+    if (!isOpen) return;
+    const fullScreen = () => window.matchMedia("(max-width: 639px), (max-height: 520px)").matches;
+    const root = rootRef.current;
+    const vv = window.visualViewport;
+    const prevOverflow = document.body.style.overflow;
+    if (fullScreen()) document.body.style.overflow = "hidden";
+
+    const sync = () => {
+      if (!root) return;
+      if (fullScreen() && vv) {
+        root.style.setProperty("--mtc-h", `${vv.height}px`);
+        root.style.setProperty("--mtc-top", `${vv.offsetTop}px`);
+      } else {
+        root.style.removeProperty("--mtc-h");
+        root.style.removeProperty("--mtc-top");
+      }
+    };
+    sync();
+    vv?.addEventListener("resize", sync);
+    vv?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      vv?.removeEventListener("resize", sync);
+      vv?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      root?.style.removeProperty("--mtc-h");
+      root?.style.removeProperty("--mtc-top");
+    };
+  }, [isOpen]);
+
+  /* "need help?" teaser, once per session */
   useEffect(() => {
     let seen = false;
     try {
       seen = sessionStorage.getItem(TEASER_KEY) === "1";
-    } catch {}
+    } catch {
+      /* ignore */
+    }
     if (seen) return;
     const show = window.setTimeout(() => {
       setShowTeaser(true);
       try {
         sessionStorage.setItem(TEASER_KEY, "1");
-      } catch {}
-    }, 4000);
-    const hide = window.setTimeout(() => setShowTeaser(false), 14000);
+      } catch {
+        /* ignore */
+      }
+    }, 6000);
+    const hide = window.setTimeout(() => setShowTeaser(false), 16000);
     return () => {
       window.clearTimeout(show);
       window.clearTimeout(hide);
@@ -389,28 +324,38 @@ export default function Chatbot() {
     () => () => {
       timers.current.forEach(window.clearTimeout);
       window.clearTimeout(closeTimer.current);
-      stopListening();
     },
     []
   );
 
+  /** "scroll to a section" — the only on-page command that makes sense on any site */
+  const scrollTo = (selector: string) => {
+    if (window.matchMedia("(max-width: 639px), (max-height: 520px)").matches) closeChat();
+    window.setTimeout(() => document.querySelector(selector)?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+  };
+
   const sendMessage = (text: string) => {
-    const userMessage = text.trim().slice(0, MAX_LENGTH);
-    if (!userMessage || isTyping) return;
+    const userText = text.trim().slice(0, MAX_LENGTH);
+    if (!userText || isTyping) return;
 
-    stopListening();
-
-    setMessages((prev) => [...prev, { id: nextId(), type: "user", text: userMessage, time: Date.now() }]);
+    setMessages((p) => [...p, { id: nextId(), type: "user", text: userText, time: Date.now() }]);
     setInput("");
     setIsTyping(true);
 
-    const reply = String(getReply(userMessage));
-    const delay = Math.min(1500, 500 + reply.length * 6);
+    const r = reply(userText, getCtx());
+    ctx.current = r.ctx;
+    setLang(r.ctx.lang);
+    const delay = Math.min(1300, 420 + r.reply.text.length * 4);
 
-    later(() => {
-      setMessages((prev) => [...prev, { id: nextId(), type: "bot", text: reply, time: Date.now() }]);
+    const id = window.setTimeout(() => {
+      setMessages((p) => [
+        ...p,
+        { id: nextId(), type: "bot", text: r.reply.text, time: Date.now(), actions: r.reply.actions, suggestions: r.reply.suggestions },
+      ]);
       setIsTyping(false);
+      r.reply.commands.forEach((c) => c.startsWith("scroll:") && scrollTo(c.slice(7)));
     }, delay);
+    timers.current.push(id);
   };
 
   const clearChat = () => {
@@ -418,188 +363,57 @@ export default function Chatbot() {
     timers.current = [];
     setIsTyping(false);
     setInput("");
-    stopListening();
-    setMessages([{ id: nextId(), type: "bot", text: WELCOME_TEXT, time: Date.now() }]);
+    const c = createContext(lang);
+    c.pref = prefRef.current;
+    c.name = ctx.current?.name ?? nameRef.current;
+    ctx.current = c;
+    const w = welcome(c);
+    setMessages([{ id: nextId(), type: "bot", text: w.text, time: Date.now(), suggestions: w.suggestions }]);
+  };
+
+  const toggleLang = () => {
+    const next: Lang = lang === "bn" ? "en" : "bn";
+    prefRef.current = next;
+    setLang(next);
+    if (ctx.current) {
+      ctx.current.pref = next;
+      ctx.current.lang = next;
+    }
+    const chips = quickRepliesFor(next);
+    setMessages((p) => {
+      const k = p.map((m) => m.type).lastIndexOf("bot");
+      return k < 0 ? p : p.map((m, i) => (i === k && m.suggestions ? { ...m, suggestions: chips } : m));
+    });
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing) return; // don't send while a Bangla/IME composition is being confirmed
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage(input);
     }
   };
 
-  const onlyWelcome = messages.length === 1;
+  const lastBotId = [...messages].reverse().find((m) => m.type === "bot")?.id;
+
+  /* the small-height media query turns the card into a full-screen sheet on landscape phones too */
+  const SHEET_SMALL = "[@media(max-height:520px)]";
 
   return (
-    <div className="mt-chat" data-theme={theme}>
-      <style>{`
-        @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-        @keyframes pulse-ring {
-          0% { transform: scale(0.8); opacity: 0.8; }
-          50% { transform: scale(1.2); opacity: 0.4; }
-          100% { transform: scale(0.8); opacity: 0.8; }
-        }
+    <div ref={rootRef} className="mtc-root print:hidden" data-mtc-theme={theme} data-no-drag>
+      <style>{CSS}</style>
 
-        /* ───── design tokens ─────
-           accent রং বদলাতে সাইটের CSS-এ শুধু এই দুটো ভ্যারিয়েবল সেট করুন:
-           --chat-accent (প্রধান) আর --chat-accent-2 (সেকেন্ডারি) */
-        .mt-chat{
-          display:contents;
-          --mt-a1: var(--chat-accent, #06b6d4);
-          --mt-a2: var(--chat-accent-2, #d946ef);
-          --mt-amid: #0ea5e9;
-        }
-        .mt-chat[data-theme="light"]{
-          color-scheme: light;
-          --mt-bg: #ffffff;
-          --mt-bg-soft: #f8fafc;
-          --mt-surface: #ffffff;
-          --mt-border: #e2e8f0;
-          --mt-border-soft: #f1f5f9;
-          --mt-text: #0f172a;
-          --mt-text-2: #475569;
-          --mt-muted: #94a3b8;
-          --mt-chip: #f1f5f9;
-          --mt-hover: #ecfeff;
-          --mt-link: #0e7490;
-          --mt-link-hover: #155e75;
-          --mt-accent-text: #0e7490;
-          --mt-scroll: #cbd5e1;
-          --mt-win-shadow: 0 25px 70px -15px rgba(6,182,212,.35);
-          --mt-body-from: #f8fafc;
-          --mt-body-to: #ffffff;
-        }
-        .mt-chat[data-theme="dark"]{
-          color-scheme: dark;
-          --mt-bg: #090b11;
-          --mt-bg-soft: #0d1018;
-          --mt-surface: #141824;
-          --mt-border: rgba(255,255,255,.10);
-          --mt-border-soft: rgba(255,255,255,.07);
-          --mt-text: #e8ebf4;
-          --mt-text-2: #aab1c5;
-          --mt-muted: #6f778c;
-          --mt-chip: #141824;
-          --mt-hover: #1a2030;
-          --mt-link: #67e8f9;
-          --mt-link-hover: #a5f3fc;
-          --mt-accent-text: #67e8f9;
-          --mt-scroll: #2a3040;
-          --mt-win-shadow: 0 25px 70px -15px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.04);
-          --mt-body-from: #0b0e15;
-          --mt-body-to: #05060a;
-        }
-
-        /* ───── surfaces ───── */
-        .mt-win{
-          background: var(--mt-bg);
-          border: 1px solid var(--mt-border);
-          box-shadow: var(--mt-win-shadow);
-        }
-        .mt-body{
-          background: linear-gradient(to bottom, var(--mt-body-from), var(--mt-body-to));
-          scrollbar-width: thin;
-          scrollbar-color: var(--mt-scroll) transparent;
-        }
-        .mt-bar{
-          background: var(--mt-bg);
-          border-top: 1px solid var(--mt-border);
-        }
-        .mt-bar-soft{
-          background: var(--mt-bg);
-          border-top: 1px solid var(--mt-border-soft);
-        }
-        .mt-bubble-bot{
-          background: var(--mt-surface);
-          border: 1px solid var(--mt-border-soft);
-          color: var(--mt-text);
-        }
-        .mt-time{ color: var(--mt-muted); }
-        .mt-link{ color: var(--mt-link); }
-        .mt-link:hover{ color: var(--mt-link-hover); }
-        .mt-accent-text{ color: var(--mt-accent-text); }
-
-        /* ───── gradients (accent-aware) ───── */
-        .mt-grad-header{ background-image: linear-gradient(90deg, var(--mt-a1), var(--mt-amid), var(--mt-a2)); }
-        .mt-grad-launcher{ background-image: linear-gradient(135deg, var(--mt-a1), var(--mt-amid), var(--mt-a2)); }
-        .mt-grad-avatar{ background-image: linear-gradient(135deg, var(--mt-a1), var(--mt-a2)); }
-        .mt-grad-user{ background-image: linear-gradient(135deg, var(--mt-a1), var(--mt-amid)); }
-
-        /* ───── chips ───── */
-        .mt-chip{
-          background: var(--mt-chip);
-          border: 1px solid var(--mt-border);
-          color: var(--mt-text-2);
-          transition: background-color .2s, border-color .2s, color .2s, transform .2s;
-        }
-        .mt-chip:hover:not(:disabled){
-          background: var(--mt-hover);
-          border-color: var(--mt-a1);
-          color: var(--mt-accent-text);
-        }
-        .mt-chip-main{
-          background: var(--mt-surface);
-          border: 1px solid color-mix(in srgb, var(--mt-a1) 40%, var(--mt-border));
-          color: var(--mt-accent-text);
-          transition: background-color .2s, border-color .2s, transform .2s, box-shadow .2s;
-        }
-        .mt-chip-main:hover{
-          background: var(--mt-hover);
-          border-color: var(--mt-a1);
-        }
-
-        /* ───── input + mic ───── */
-        .mt-input{
-          background: var(--mt-bg-soft);
-          border: 1px solid var(--mt-border);
-          color: var(--mt-text);
-          transition: background-color .2s, border-color .2s, box-shadow .2s;
-        }
-        .mt-input::placeholder{ color: var(--mt-muted); }
-        .mt-input:focus{
-          background: var(--mt-bg);
-          border-color: var(--mt-a1);
-          box-shadow: 0 0 0 3px color-mix(in srgb, var(--mt-a1) 22%, transparent);
-        }
-        .mt-mic{
-          background: var(--mt-chip);
-          border: 1px solid var(--mt-border);
-          color: var(--mt-text-2);
-        }
-        .mt-mic:hover:not(:disabled){
-          background: var(--mt-hover);
-          color: var(--mt-accent-text);
-        }
-
-        /* ───── teaser + small buttons ───── */
-        .mt-teaser{
-          background: color-mix(in srgb, var(--mt-surface) 95%, transparent);
-          border: 1px solid var(--mt-border);
-          color: var(--mt-text);
-        }
-        .mt-x{ color: var(--mt-muted); }
-        .mt-x:hover{ background: var(--mt-chip); color: var(--mt-text); }
-
-        @media (prefers-reduced-motion: reduce){
-          .mt-chip,.mt-chip-main,.mt-input{ transition:none; }
-        }
-      `}</style>
-
-      {/* ───────── Floating launcher ───────── */}
-      <div className="fixed bottom-5 right-5 z-[9999] sm:bottom-6 sm:right-6">
+      {/* ───────── Launcher ───────── */}
+      <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-[max(1.25rem,env(safe-area-inset-right))] z-[9000] sm:bottom-[max(1.5rem,env(safe-area-inset-bottom))] sm:right-[max(1.5rem,env(safe-area-inset-right))]">
         {showTeaser && !isOpen && (
-          <div className="mt-teaser absolute bottom-3 right-[4.75rem] w-max max-w-[220px] animate-[fadeUp_0.4s_ease-out] rounded-2xl rounded-br-sm py-2.5 pl-4 pr-8 text-[13px] font-medium shadow-xl backdrop-blur-sm">
-            কোনো প্রশ্ন আছে? জিজ্ঞেস করুন 👋
+          <div className="absolute bottom-2 right-[4.6rem] w-max max-w-[min(230px,calc(100vw-7.5rem))] animate-[mtFadeUp_0.4s_ease-out] rounded-2xl rounded-br-sm border border-[color:var(--c-border)] bg-[color:var(--c-teaser)] py-2.5 pl-4 pr-8 text-[13px] font-medium text-[color:var(--c-text)] shadow-xl">
+            {t("প্রশ্ন আছে? জিজ্ঞেস করুন 👋", "Got a question? Ask me 👋")}
             <button
               onClick={() => setShowTeaser(false)}
-              className="mt-x absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full transition"
+              className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full text-[color:var(--c-faint)] hover:text-[color:var(--c-text)]"
               aria-label="Dismiss"
             >
-              <svg className="h-3 w-3" {...iconProps}>
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
+              <svg className="h-3 w-3" {...iconProps}><path d="M18 6 6 18M6 6l12 12" /></svg>
             </button>
           </div>
         )}
@@ -607,93 +421,59 @@ export default function Chatbot() {
         <div className="relative">
           {!isOpen && (
             <span className="absolute -right-0.5 -top-0.5 z-10 flex h-4 w-4">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75"></span>
-              <span
-                className="relative inline-flex h-4 w-4 rounded-full border-2 bg-cyan-500"
-                style={{ borderColor: "var(--mt-bg)" }}
-              ></span>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75"></span>
+              <span className="relative inline-flex h-4 w-4 rounded-full border-2 border-[color:var(--c-dotborder)] bg-green-500"></span>
             </span>
           )}
-
           <button
-            onClick={toggleChat}
-            className="mt-grad-launcher group relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-full shadow-xl shadow-cyan-500/30 outline-none transition-all duration-300 hover:scale-110 hover:shadow-2xl focus-visible:ring-4 focus-visible:ring-cyan-300 active:scale-95 motion-reduce:transition-none"
-            title={isOpen ? "বন্ধ করুন" : "চ্যাট করুন"}
-            aria-label={isOpen ? "Close Chat" : "Open Chat"}
+            onClick={() => (isOpen ? closeChat() : openChat())}
+            className="relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-blue-500 via-violet-600 to-pink-500 text-[#ffffff] shadow-xl shadow-violet-500/40 outline-none transition-all duration-300 hover:scale-110 focus-visible:ring-4 focus-visible:ring-violet-300 active:scale-95 motion-reduce:transition-none sm:h-16 sm:w-16"
+            title={isOpen ? "Close" : "Chat"}
+            aria-label={isOpen ? "Close chat" : "Open chat assistant"}
             aria-expanded={isOpen}
           >
-            <span
-              className={`absolute flex h-9 w-9 items-center justify-center rounded-full bg-white text-sm font-bold text-cyan-600 shadow-sm transition-all duration-300 ${
-                isOpen ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100"
-              }`}
-            >
-              MT
-            </span>
-            <svg
-              className={`absolute h-7 w-7 text-white transition-all duration-300 ${
-                isOpen ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-0 opacity-0"
-              }`}
-              {...iconProps}
-              strokeWidth={2.5}
-            >
+            <svg className={`absolute h-6 w-6 transition-all duration-300 sm:h-7 sm:w-7 ${isOpen ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100"}`} {...iconProps}>
+              <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.6-.8L3 21l1.9-5.4A8.4 8.4 0 1 1 21 11.5z" />
+            </svg>
+            <svg className={`absolute h-6 w-6 transition-all duration-300 sm:h-7 sm:w-7 ${isOpen ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-0 opacity-0"}`} {...iconProps} strokeWidth={2.6}>
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
       </div>
 
-      {/* ───────── Chat window ───────── */}
+      {/* ───────── Chat window (phones: full-screen sheet · ≥640px: floating card) ───────── */}
       {mounted && (
         <div
           role="dialog"
-          aria-label="Md Moniruzzaman Tonoy chat"
-          className={`mt-win fixed bottom-28 right-5 z-[9999] flex h-[min(600px,calc(100vh-8.5rem))] w-[390px] max-w-[calc(100vw-1.5rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl transition-all duration-300 ease-out motion-reduce:transition-none sm:right-6 ${
-            isOpen ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none translate-y-6 scale-90 opacity-0"
+          aria-label="MT Assistant chat"
+          className={`mtc-sheet fixed left-0 right-0 top-[var(--mtc-top,0px)] z-[9000] flex h-[var(--mtc-h,100dvh)] w-full origin-bottom-right flex-col overflow-hidden border border-[color:var(--c-border)] bg-[color:var(--c-surface)] text-[color:var(--c-text)] transition-all duration-300 ease-out motion-reduce:transition-none sm:left-auto sm:right-[max(1.5rem,env(safe-area-inset-right))] sm:top-auto sm:bottom-[max(6.25rem,calc(env(safe-area-inset-bottom)+5.5rem))] sm:h-[min(640px,calc(100dvh-8.5rem))] sm:w-[400px] sm:max-w-[calc(100vw-2rem)] sm:rounded-3xl sm:shadow-[0_25px_70px_-15px_var(--c-shadow)] ${SHEET_SMALL}:left-0 ${SHEET_SMALL}:right-0 ${SHEET_SMALL}:top-[var(--mtc-top,0px)] ${SHEET_SMALL}:bottom-auto ${SHEET_SMALL}:h-[var(--mtc-h,100dvh)] ${SHEET_SMALL}:w-full ${SHEET_SMALL}:max-w-none ${SHEET_SMALL}:rounded-none ${
+            isOpen ? "translate-y-0 scale-100 opacity-100" : "pointer-events-none translate-y-6 scale-95 opacity-0"
           }`}
         >
           {/* Header */}
-          <div className="mt-grad-header relative flex items-center gap-3 overflow-hidden px-5 py-4 text-white">
-            <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10 blur-xl" />
-            <div className="pointer-events-none absolute -bottom-12 left-1/3 h-28 w-28 rounded-full bg-fuchsia-300/20 blur-xl" />
-
+          <div className="relative flex items-center gap-3 overflow-hidden bg-gradient-to-r from-blue-600 via-violet-600 to-pink-500 px-4 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] text-[#ffffff]">
+            <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-[#ffffff26] blur-xl" />
             <div className="relative shrink-0">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-lg font-bold text-cyan-600 shadow-md ring-2 ring-white/40">
-                MT
-              </div>
+              <div className="rounded-xl ring-2 ring-[#ffffff66]"><Logo size={42} /></div>
               <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-75"></span>
-                <span className="relative inline-flex h-3.5 w-3.5 rounded-full border-2 border-cyan-600 bg-cyan-400"></span>
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-300 opacity-75"></span>
+                <span className="relative inline-flex h-3.5 w-3.5 rounded-full border-2 border-violet-600 bg-green-400"></span>
               </span>
             </div>
-
             <div className="relative min-w-0 flex-1">
-              <h4 className="truncate text-[15px] font-semibold tracking-wide">
-                Md Moniruzzaman Tonoy
-              </h4>
-              <p className="mt-0.5 text-xs font-medium text-cyan-50/90">
-                {isListening ? "🎤 শুনছি..." : "Full Stack Developer · Available"}
-              </p>
+              <h4 className="truncate text-[15px] font-semibold tracking-wide">MT Assistant</h4>
+              <p className="truncate text-xs text-[#ffffffcc]">{t("Md Moniruzzaman Tonoy-এর সহকারী", "Ask about Md Moniruzzaman Tonoy")}</p>
             </div>
-
-            <div className="relative flex items-center gap-1.5">
-              <button
-                onClick={clearChat}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
-                aria-label="Clear chat"
-                title="নতুন চ্যাট"
-              >
-                <svg className="h-4 w-4" {...iconProps}>
-                  <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6" />
-                </svg>
+            <div className="relative flex shrink-0 items-center gap-1.5">
+              <button onClick={toggleLang} className="flex h-8 items-center rounded-full bg-[#ffffff33] px-2.5 text-[11px] font-bold transition hover:bg-[#ffffff4d]" aria-label="Switch language" title={t("Switch to English", "বাংলায় বদলান")}>
+                {lang === "bn" ? "বাং" : "EN"}
               </button>
-              <button
-                onClick={closeChat}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/30"
-                aria-label="Close Chat"
-              >
-                <svg className="h-4 w-4" {...iconProps} strokeWidth={2.5}>
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+              <button onClick={clearChat} className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ffffff33] transition hover:bg-[#ffffff4d]" aria-label="New chat" title={t("নতুন চ্যাট", "New chat")}>
+                <svg className="h-4 w-4" {...iconProps}><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /></svg>
+              </button>
+              <button onClick={closeChat} className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ffffff33] transition hover:bg-[#ffffff4d]" aria-label="Close chat">
+                <svg className="h-4 w-4" {...iconProps} strokeWidth={2.6}><path d="M18 6 6 18M6 6l12 12" /></svg>
               </button>
             </div>
           </div>
@@ -703,127 +483,83 @@ export default function Chatbot() {
             ref={bodyRef}
             role="log"
             aria-live="polite"
-            className="mt-body flex flex-1 flex-col gap-3 overflow-y-auto p-4"
+            className="mtc-log flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto overflow-x-hidden overscroll-contain bg-[color:var(--c-surface2)] px-3.5 py-4 sm:px-4"
           >
             {messages.map((msg, index) => {
               const isUser = msg.type === "user";
               const showAvatar = !isUser && messages[index - 1]?.type !== "bot";
               return (
-                <div
-                  key={msg.id}
-                  className={`flex animate-[fadeUp_0.3s_ease-out] items-end gap-2 ${
-                    isUser ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  {!isUser && (showAvatar ? <BotAvatar /> : <div className="w-8 shrink-0" />)}
-                  <div className={`flex max-w-[82%] flex-col ${isUser ? "items-end" : "items-start"}`}>
+                <div key={msg.id} className={`flex w-full min-w-0 animate-[mtFadeUp_0.3s_ease-out] items-start gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
+                  {!isUser && (showAvatar ? <Logo size={26} /> : <div className="w-[26px] shrink-0" />)}
+                  <div className={`flex min-w-0 max-w-[calc(100%-34px)] flex-col ${isUser ? "items-end" : "items-start"}`}>
                     <div
-                      className={`whitespace-pre-wrap break-words px-4 py-2.5 text-[13.5px] leading-relaxed shadow-sm ${
+                      className={`mtc-bubble min-w-0 max-w-full whitespace-pre-wrap break-words px-4 py-2.5 text-[13.5px] leading-relaxed shadow-sm [overflow-wrap:anywhere] ${
                         isUser
-                          ? "mt-grad-user rounded-2xl rounded-br-md text-white"
-                          : "mt-bubble-bot rounded-2xl rounded-bl-md"
+                          ? "rounded-2xl rounded-br-md bg-gradient-to-br from-blue-500 to-violet-600 text-[#ffffff]"
+                          : "rounded-2xl rounded-bl-md border border-[color:var(--c-botborder)] bg-[color:var(--c-bot)] text-[color:var(--c-text)]"
                       }`}
                     >
-                      {renderRich(msg.text, isUser)}
+                      {isUser ? msg.text : rich(msg.text)}
                     </div>
-                    <span className="mt-time mt-1 px-1 text-[10px]">{formatTime(msg.time)}</span>
+
+                    {!isUser && !!msg.actions?.length && (
+                      <div className="mt-2 flex max-w-full flex-wrap gap-1.5">
+                        {msg.actions.map((a) =>
+                          a.href ? (
+                            <a
+                              key={a.label}
+                              href={a.href}
+                              target={a.href.startsWith("http") ? "_blank" : undefined}
+                              rel="noopener noreferrer"
+                              className={ACTION_CLASS}
+                            >
+                              {a.label} ↗
+                            </a>
+                          ) : (
+                            <button key={a.label} onClick={() => a.scroll && scrollTo(a.scroll)} className={ACTION_CLASS}>
+                              {a.label} ↗
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    <span className="mt-1 px-1 text-[10px] text-[color:var(--c-faint)]">{formatTime(msg.time)}</span>
+
+                    {!isUser && msg.id === lastBotId && !isTyping && !!msg.suggestions?.length && (
+                      <div className="mt-1.5 flex max-w-full flex-wrap gap-1.5">
+                        {msg.suggestions.map((s) => (
+                          <button
+                            key={s}
+                            onClick={() => sendMessage(s)}
+                            className="max-w-full rounded-full border border-[color:var(--c-chipborder)] bg-[color:var(--c-chip)] px-3 py-1.5 text-left text-xs font-medium text-[color:var(--c-muted)] shadow-sm transition hover:-translate-y-0.5 hover:bg-[color:var(--c-chiphover)] hover:text-[color:var(--c-actiontext)]"
+                          >
+                            {s}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
             })}
 
             {isTyping && (
-              <div className="flex animate-[fadeUp_0.25s_ease-out] items-end gap-2">
-                <BotAvatar />
-                <div className="mt-bubble-bot flex items-center gap-1.5 rounded-2xl rounded-bl-md px-4 py-3.5 shadow-sm">
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-400 [animation-delay:-0.3s]"></span>
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-400 [animation-delay:-0.15s]"></span>
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-400"></span>
+              <div className="flex animate-[mtFadeUp_0.25s_ease-out] items-start gap-2">
+                <Logo size={26} />
+                <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-[color:var(--c-botborder)] bg-[color:var(--c-bot)] px-4 py-3.5 shadow-sm">
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400 [animation-delay:-0.3s]"></span>
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400 [animation-delay:-0.15s]"></span>
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400"></span>
                 </div>
-              </div>
-            )}
-
-            {onlyWelcome && !isTyping && (
-              <div className="flex flex-wrap gap-2 pl-10 pt-1">
-                {quickReplies.map((opt) => (
-                  <button
-                    key={opt}
-                    onClick={() => sendMessage(opt)}
-                    className="mt-chip-main rounded-full px-3.5 py-1.5 text-xs font-medium shadow-sm hover:-translate-y-0.5 hover:shadow"
-                  >
-                    {opt}
-                  </button>
-                ))}
               </div>
             )}
           </div>
 
-          {/* Suggestion strip */}
-          {!onlyWelcome && messages.length > 1 && (
-            <div className="mt-bar-soft flex gap-2 overflow-x-auto px-3.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {quickReplies.map((opt) => (
-                <button
-                  key={opt}
-                  onClick={() => sendMessage(opt)}
-                  disabled={isTyping || isListening}
-                  className="mt-chip shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium disabled:opacity-50"
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Input + Voice */}
-          <div className="mt-bar px-3.5 py-3">
-            {(speechError || isListening) && (
-              <div className="mb-2 flex items-center justify-center gap-2 text-xs">
-                {isListening ? (
-                  <span className="mt-accent-text flex items-center gap-1.5 font-medium">
-                    <span className="relative flex h-2.5 w-2.5">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75"></span>
-                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-cyan-500"></span>
-                    </span>
-                    শুনছি... কথা বলুন
-                  </span>
-                ) : (
-                  <span className="text-rose-500">{speechError}</span>
-                )}
-              </div>
-            )}
-
+          {/* Input */}
+          <div className="border-t border-[color:var(--c-border)] bg-[color:var(--c-surface)] px-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
             <div className="flex items-center gap-2">
-              {speechSupported && (
-                <button
-                  onClick={toggleListening}
-                  disabled={isTyping}
-                  className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all duration-300 ${
-                    isListening
-                      ? "scale-105 bg-rose-500 text-white shadow-lg shadow-rose-500/40"
-                      : "mt-mic"
-                  } disabled:cursor-not-allowed disabled:opacity-50`}
-                  aria-label={isListening ? "Stop listening" : "Start voice input"}
-                  title={isListening ? "বন্ধ করুন" : "ভয়েস ইনপুট"}
-                >
-                  {isListening && (
-                    <span className="absolute inset-0 rounded-full border-2 border-rose-400 animate-[pulse-ring_1.5s_ease-in-out_infinite]" />
-                  )}
-                  {isListening ? (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                      <rect x="6" y="6" width="12" height="12" rx="1" />
-                    </svg>
-                  ) : (
-                    <svg className="h-5 w-5" {...iconProps}>
-                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                      <line x1="12" y1="19" x2="12" y2="23" />
-                      <line x1="8" y1="23" x2="16" y2="23" />
-                    </svg>
-                  )}
-                </button>
-              )}
-
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <input
                   ref={inputRef}
                   type="text"
@@ -831,29 +567,27 @@ export default function Chatbot() {
                   maxLength={MAX_LENGTH}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder={isListening ? "কথা বলুন..." : "আপনার প্রশ্ন লিখুন..."}
+                  placeholder={t("আপনার প্রশ্ন লিখুন…", "Type your question…")}
                   aria-label="Message"
-                  disabled={isTyping || isListening}
-                  className="mt-input w-full rounded-full px-4 py-2.5 text-sm outline-none disabled:opacity-60"
+                  enterKeyHint="send"
+                  autoComplete="off"
+                  disabled={isTyping}
+                  className="w-full rounded-full border border-[color:var(--c-inputborder)] bg-[color:var(--c-input)] px-4 py-2.5 text-base text-[color:var(--c-text)] outline-none transition placeholder:text-[color:var(--c-faint)] focus:border-violet-500 focus:ring-2 focus:ring-violet-500/25 disabled:opacity-60 sm:text-sm"
                 />
                 {input.length > MAX_LENGTH - 60 && (
-                  <span className="mt-time pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px]">
-                    {input.length}/{MAX_LENGTH}
-                  </span>
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[color:var(--c-faint)]">{input.length}/{MAX_LENGTH}</span>
                 )}
               </div>
-
               <button
                 onClick={() => sendMessage(input)}
-                disabled={!input.trim() || isTyping || isListening}
-                className="mt-grad-user flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white shadow-md transition hover:scale-105 hover:shadow-lg active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
-                aria-label="Send Message"
+                disabled={!input.trim() || isTyping}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-violet-600 text-[#ffffff] shadow-md transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+                aria-label="Send message"
               >
-                <svg className="h-5 w-5 fill-white" viewBox="0 0 24 24">
-                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
-                </svg>
+                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" /></svg>
               </button>
             </div>
+            <p className="mt-2 text-center text-[10px] text-[color:var(--c-faint)]">{t("পূর্ব-নির্ধারিত তথ্য থেকে উত্তর দেয় • AI নয়", "Answers from prepared info • not an AI model")}</p>
           </div>
         </div>
       )}
