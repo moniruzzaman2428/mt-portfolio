@@ -2,115 +2,69 @@
 
 // -> components/PortraitCard.tsx
 import { motion } from "framer-motion"
+import { useState } from "react"
 import { ArrowRight } from "lucide-react"
-import { useEffect, useState } from "react"
 import FacePlushieSoft from "./FacePlushieSoft"
 
 interface Props {
   tagHref?: string
   tagLabel?: string
   xUrl?: string
+  /** দিলে থিমের বদলে এই রঙ ব্যবহার হবে (যেকোনো CSS কালার) */
   accent?: string
   muted?: boolean
 }
 
-function usePaletteAccent(fallback = "#a855f7") {
-  const [color, setColor] = useState(fallback)
+/*
+  ── টিউনিং (সব মান কন্টেইনারের % এ) ───────────────────────────
+  বৃত্ত:  বাঁ থেকে 10%, উপর থেকে 16%, সাইজ 80%
+  ছবি:   AVATAR_SCALE বাড়ালে ছবি বড় হবে (কাঁধ বৃত্তের দুই পাশ ছুঁয়ে কাটা পড়বে)
+         AVATAR_ORIGIN_Y বাড়ালে ছবি নিচের দিকে নামবে, কমালে উপরে উঠবে
+  মাথা:  HEAD_SPLIT — এই লাইনের উপরের অংশ বৃত্তের বাইরেও দেখা যাবে,
+         নিচের অংশ (কাঁধ/বডি) বৃত্তে কাটা পড়বে
+*/
+const CIRCLE = { left: 10, top: 16, size: 80 }
+const AVATAR_SCALE = 1.3
+const AVATAR_ORIGIN_Y = 40
+const HEAD_SPLIT = 50
+// মাথা উপরে বেরোলে যেন না কাটে — ছবির মাস্ক এলাকা কন্টেইনারের উপরে এতটা (%) বাড়ানো
+const HEADROOM = 40
 
-  useEffect(() => {
-    const read = () => {
-      const root = document.documentElement
-      const body = document.body
-      const cs = getComputedStyle(root)
-      const csBody = getComputedStyle(body)
-
-      const candidates = [
-        cs.getPropertyValue("--accent").trim(),
-        cs.getPropertyValue("--mt1").trim(),
-        cs.getPropertyValue("--primary").trim(),
-        cs.getPropertyValue("--color-primary").trim(),
-        cs.getPropertyValue("--theme-accent").trim(),
-        cs.getPropertyValue("--brand").trim(),
-        csBody.getPropertyValue("--accent").trim(),
-        csBody.getPropertyValue("--mt1").trim(),
-        csBody.getPropertyValue("--primary").trim(),
-      ]
-
-      for (const c of candidates) {
-        if (c && c !== "transparent" && c !== "initial") {
-          setColor(c)
-          return
-        }
-      }
-
-      const probe =
-        document.querySelector(".bg-gradient-mt") ||
-        document.querySelector(".text-mt1") ||
-        document.querySelector("[data-accent]")
-      if (probe) {
-        const s = getComputedStyle(probe as Element)
-        const bg = s.backgroundColor
-        const fg = s.color
-        if (fg && fg !== "rgba(0, 0, 0, 0)" && fg !== "transparent") {
-          if (probe.classList.contains("text-mt1")) {
-            setColor(rgbToHex(fg) || fallback)
-            return
-          }
-        }
-        if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
-          setColor(rgbToHex(bg) || fallback)
-          return
-        }
-      }
-    }
-
-    read()
-
-    const obs = new MutationObserver(read)
-    obs.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme", "data-palette", "data-finish"],
-    })
-    obs.observe(document.body, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme", "data-palette"],
-    })
-
-    window.addEventListener("storage", read)
-    window.addEventListener("palettechange", read)
-
-    return () => {
-      obs.disconnect()
-      window.removeEventListener("storage", read)
-      window.removeEventListener("palettechange", read)
-    }
-  }, [fallback])
-
-  return color
+/** খোঁচা দিলে স্টিকারের ছোট লেখা বদলায় (rameerez-স্টাইল) */
+const MOODS: Record<string, string> = {
+  ouch: "Ow!",
+  shock: "Hey!",
+  annoyed: "Stop it.",
+  dizzy: "Whoa…",
+  drowsy: "Zzz…",
+  sleep: "Zzz…",
 }
-
-function rgbToHex(rgb: string): string | null {
-  const m = rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
-  if (!m) return null
-  const h = (n: string) => Number(n).toString(16).padStart(2, "0")
-  return `#${h(m[1])}${h(m[2])}${h(m[3])}`
-}
-
-const CIRCLE_PURPLE = "#6d28d9"
-const CIRCLE_GLOW = "#7c3aed"
 
 export default function PortraitCard({
   tagHref = "#",
   tagLabel = "Hire me",
   xUrl = "https://x.com",
-  accent: accentProp,
+  accent,
   muted = false,
 }: Props) {
-  const paletteAccent = usePaletteAccent("#a855f7")
-  const accent = accentProp ?? paletteAccent
+  const [face, setFace] = useState("")
+  const [happy, setHappy] = useState(false)
+  const cx = CIRCLE.left + CIRCLE.size / 2
+  const cy = CIRCLE.top + CIRCLE.size / 2
+  const r = CIRCLE.size / 2
+
+  // ছবির মাস্ক = (বৃত্ত) ∪ (HEAD_SPLIT এর উপরের পুরো আয়তক্ষেত্র)
+  // মাস্কের বক্স কন্টেইনারের চেয়ে HEADROOM% উঁচু, তাই সব মান H দিয়ে রূপান্তর করা
+  const H = 100 + HEADROOM
+  const avatarMask = [
+    `radial-gradient(ellipse ${r}% ${(r * 100) / H}% at ${cx}% ${((HEADROOM + cy) * 100) / H}%, #000 98.5%, transparent 100%)`,
+    `linear-gradient(#000, #000)`,
+  ].join(", ")
+  const avatarMaskSize = `100% 100%, 100% ${((HEADROOM + HEAD_SPLIT) * 100) / H}%`
+  const avatarMaskPos = `0 0, 0 0`
 
   return (
-    <div className="glass relative rounded-[2rem] px-6 pb-8 pt-10">
+    <div className="glass relative rounded-[2rem] px-4 pb-8 pt-12">
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 rounded-[inherit]"
@@ -126,61 +80,80 @@ export default function PortraitCard({
       <span className="absolute right-4 top-4 h-2.5 w-2.5 rounded-full bg-white/10" />
 
       {/*
-        বৃত্ত আগের মতো (84%)
-        ছবি বড় + নিচ বৃত্তের বটমে পিন → মাথা উপরে বেরোয়
+        text-mt1 = প্রজেক্টের থিম কালার। নিচের সব রঙ currentColor থেকে আসে,
+        তাই থিম বদলালে বৃত্ত আর ব্যাজ নিজে থেকেই বদলায়।
       */}
-      <div className="relative mx-auto aspect-square w-full max-w-[420px] overflow-visible">
-        {/* বেগুনি বৃত্ত — সাইজ অপরিবর্তিত */}
+      <div
+        className="relative mx-auto aspect-square w-full max-w-[460px] overflow-visible text-mt1"
+        style={accent ? { color: accent } : undefined}
+      >
+        {/* থিম রঙের বৃত্ত */}
         <div
           aria-hidden
-          className="absolute rounded-full"
+          className="absolute rounded-full transition-[background,box-shadow] duration-500"
           style={{
-            left: "8%",
-            top: "10%",
-            width: "84%",
-            height: "84%",
-            background: `radial-gradient(circle at 42% 32%, ${CIRCLE_GLOW} 0%, ${CIRCLE_PURPLE} 50%, #4c1d95 100%)`,
+            left: `${CIRCLE.left}%`,
+            top: `${CIRCLE.top}%`,
+            width: `${CIRCLE.size}%`,
+            height: `${CIRCLE.size}%`,
+            background: `radial-gradient(circle at 42% 32%,
+              color-mix(in srgb, currentColor 75%, white) 0%,
+              currentColor 55%,
+              color-mix(in srgb, currentColor 70%, black) 100%)`,
             boxShadow: `
-              0 0 0 1px rgba(0,0,0,0.3),
-              0 28px 60px -18px ${CIRCLE_PURPLE}bb
+              0 0 0 1px rgba(0,0,0,0.25),
+              0 28px 60px -18px color-mix(in srgb, currentColor 70%, transparent)
             `,
           }}
         />
 
-        {/*
-          অ্যাভাটার:
-          - scale বড়
-          - origin = বৃত্তের নিচ (≈ 10% + 84% = 94%)
-          - মাথা উপরে চলে যায়, কাঁধ/বুক বৃত্তে থাকে
-        */}
+        {/* ছবি: বডি বৃত্তে কাটা, মাথা বৃত্তের উপরে বেরিয়ে আসে */}
         <div
-          className="absolute inset-0 overflow-visible"
+          className="absolute inset-x-0 bottom-0"
           style={{
-            transform: "scale(1.32)",
-            transformOrigin: "50% 94%",
+            top: `${-HEADROOM}%`,
+            WebkitMaskImage: avatarMask,
+            maskImage: avatarMask,
+            WebkitMaskSize: avatarMaskSize,
+            maskSize: avatarMaskSize,
+            WebkitMaskPosition: avatarMaskPos,
+            maskPosition: avatarMaskPos,
+            WebkitMaskRepeat: "no-repeat",
+            maskRepeat: "no-repeat",
           }}
         >
-          <FacePlushieSoft muted={muted} />
+          <div
+            className="absolute inset-x-0 bottom-0"
+            style={{
+              height: `${10000 / H}%`,
+              transform: `scale(${AVATAR_SCALE})`,
+              transformOrigin: `50% ${AVATAR_ORIGIN_Y}%`,
+            }}
+          >
+            <FacePlushieSoft muted={muted} happy={happy} onFace={setFace} />
+          </div>
         </div>
 
         <motion.a
           href={tagHref}
+          onHoverStart={() => setHappy(true)}
+          onHoverEnd={() => setHappy(false)}
           initial={{ rotate: 3 }}
           whileHover={{ rotate: 0, scale: 1.04 }}
-          className="absolute -right-1 top-[4%] z-10 block"
+          className="absolute -right-2 top-[3%] z-10 block"
         >
           <span
-            className="relative block rounded-[4px] px-3.5 py-2 text-black transition-colors duration-300"
+            className="relative block rounded-[4px] px-3.5 py-2 transition-colors duration-300"
             style={{
-              background: accent,
+              background: "currentColor",
               border: "3px solid #f5ead8",
               boxShadow: "0 8px 20px rgba(0,0,0,0.4)",
             }}
           >
-            <span className="block text-[9px] font-extrabold uppercase tracking-[0.18em]">
-              Psst.
+            <span className="block text-[9px] font-extrabold uppercase tracking-[0.18em] text-black">
+              {MOODS[face] ?? "Psst."}
             </span>
-            <span className="flex items-center gap-1.5 text-[17px] font-extrabold leading-tight tracking-tight">
+            <span className="flex items-center gap-1.5 text-[17px] font-extrabold leading-tight tracking-tight text-black">
               {tagLabel} <ArrowRight size={16} strokeWidth={3} />
             </span>
             <span
@@ -189,7 +162,7 @@ export default function PortraitCard({
             />
             <span
               className="absolute -bottom-[8px] left-[14px] h-0 w-0 border-l-[8px] border-t-[8px] border-l-transparent"
-              style={{ borderTopColor: accent }}
+              style={{ borderTopColor: "currentColor" }}
             />
           </span>
         </motion.a>

@@ -17,23 +17,45 @@ import { useEffect, useRef } from "react"
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 const GRID = 48 // 48 is sweet spot; raise to 56–64 on desktop if needed
-const PAD = 0.26
-const WOBBLE = 2.5          // বাড়ালে আরও দ্রুত ফেরে (টাইট)
-const REACH = 0.075         // কমালে ঢেউ কম ছড়ায়, প্রভাব লোকাল থাকে
-const DAMPING = 0.19        // বাড়ালে কম দোলে
-const FLESH = 0.40
+export const PAD = 0.26
+const WOBBLE = 1.7  // কমালে ধীরে ফেরে (আঠালো); বাড়ালে চটপটে
+const REACH = 0.062  // কমালে প্রভাব লোকাল থাকে, ঢেউ ছড়ায় না
+const DAMPING = 0.95  // ≈১ = দোলা প্রায় নেই, ধীরে গুটিয়ে ফেরে (আঠালো); কমালে জেলির মতো দোলে
+const FLESH = 0.9  // বাড়ালে আরও ঘন/চটচটে
 const GRAB_RADIUS = 0.085
 const MAX_PULL = 0.36
-const RUBBER_LIMIT = 0.26   // টানলে সর্বোচ্চ কতটা লম্বা হবে (ছবির %)। কমালে আরও টাইট
-const RUB = 380
+const RUBBER_LIMIT = 0.22  // টানলে সর্বোচ্চ কতটা লম্বা হবে
+const RUB = 210  // মাউস ঘোরালে কতটা ঠেলে (কমানো = কম নড়ে)
 const RUB_RADIUS = 0.068
 const HARDEST = 10
 const GRIP = 2000
 const MAX_STEPS = 28
-const NECK_STIFF = 10.5
-const NECK_DAMP = 3.6
+const NECK_STIFF = 7  // মাথার হেলান — কম = কম নড়ে
+const NECK_DAMP = 6.5  // ≈২√STIFF = দোল ছাড়া মাথা ফেরে
 const IDLE_AFTER_MS = 7500
 const IDLE_EVERY_MS: [number, number] = [9000, 16000]
+
+/**
+ * শেডারের বৃত্ত-ফ্রেম (frameKind=1) root-এর কত % জায়গা নেয় — CSS ব্যাকড্রপ বৃত্ত হুবহু মেলাতে।
+ *
+ *   ইমেজ UV u → ক্যানভাস c = (u + PAD) / (1 + 2·PAD)
+ *   ক্যানভাস c → root   x = −bleed + c · (1 + 2·bleed)
+ *
+ * একই PAD/bleed/radius/cy দিয়ে ডাকলে CSS বৃত্ত আর শেডারের বৃত্ত পিক্সেলে মিলে যায়।
+ */
+export function frameBox({
+  bleed = 0,
+  radius = 0.44,
+  cy = 0.56,
+}: { bleed?: number; radius?: number; cy?: number } = {}) {
+  const k = (1 + 2 * bleed) / (1 + 2 * PAD)
+  const yc = -bleed + (cy + PAD) * k
+  return {
+    left: (0.5 - radius * k) * 100, // root-এর % (বাঁ থেকে)
+    top: (yc - radius * k) * 100, // root-এর % (উপর থেকে)
+    size: 2 * radius * k * 100, // root-এর % (প্রস্থ = উচ্চতা)
+  }
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 export type FaceMap = Record<string, string>
@@ -56,6 +78,8 @@ export type EyesConfig = {
   shut?: number
   /** cell for half-shut (optional) */
   half?: number
+  /** শুধু এই ফেসগুলোতে চোখ বদলাবে (শিটটা যে ছবি থেকে বানানো) — না দিলে সব ফেসে */
+  faces?: string[]
 }
 
 export type ActFrame =
@@ -83,6 +107,8 @@ interface Props {
   /** which act runs first when idle (default: first key) */
   firstAct?: string
   muted?: boolean
+  /** true হলে আইডল অ্যাক্ট (yawn ইত্যাদি) বন্ধ — ঘুমের সময় */
+  pauseIdle?: boolean
   className?: string
   /** 0 = none, 1 = circle (open top), 2 = square column */
   frameKind?: 0 | 1 | 2
@@ -90,7 +116,13 @@ interface Props {
   frameRadius?: number
   /** circle centre Y in UV (default 0.56) */
   frameCy?: number
-  onInteract?: (kind: "tap" | "pull" | "release" | "act", amount: number, detail?: string) => void
+  /**
+   * ক্যানভাস root-এর চেয়ে প্রতি পাশে এই ভগ্নাংশ বড় (যেমন 0.225 = প্রতি পাশে ২২.৫%)।
+   * বৃত্ত বড় রেখেও পুরো ছবির জন্য ফিজিক্স-মার্জিন থাকে। ক্যানভাস pointer-events নেয় না,
+   * তাই ইন্টারঅ্যাকশন এলাকা = root-ই; বাইরের অংশ নিচের লিংক/বাটন আটকায় না।
+   */
+  bleed?: number
+  onInteract?: (kind: "tap" | "pull" | "release" | "act" | "rub" | "hover" | "leave" | "shake", amount: number, detail?: string) => void
 }
 
 const DEFAULT_ACTS: ActsMap = {
@@ -121,10 +153,12 @@ export default function SoftBodyPortrait({
   acts = DEFAULT_ACTS,
   firstAct,
   muted = false,
+  pauseIdle = false,
   className = "",
   frameKind = 1,
   frameRadius = 0.44,
   frameCy = 0.56,
+  bleed = 0,
   onInteract,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -132,6 +166,8 @@ export default function SoftBodyPortrait({
   const engine = useRef<EngineHandle | null>(null)
   const onInteractRef = useRef(onInteract)
   onInteractRef.current = onInteract
+  const pauseIdleRef = useRef(pauseIdle)
+  pauseIdleRef.current = pauseIdle
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -151,6 +187,7 @@ export default function SoftBodyPortrait({
       frameCy,
       onInteract: (k, a, d) => onInteractRef.current?.(k, a, d),
     }).then((eng) => {
+      eng.setPauseIdle(pauseIdleRef.current)
       if (destroyed) {
         eng.destroy()
         return
@@ -170,12 +207,24 @@ export default function SoftBodyPortrait({
     engine.current?.setFace(defaultFace)
   }, [defaultFace])
 
+  useEffect(() => {
+    engine.current?.setPauseIdle(pauseIdle)
+  }, [pauseIdle])
+
   return (
     <div ref={rootRef} className={`relative h-full w-full ${className}`}>
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 h-full w-full touch-none"
-        style={{ display: "block" }}
+        className="touch-none"
+        style={{
+          display: "block",
+          position: "absolute",
+          left: `${-bleed * 100}%`,
+          top: `${-bleed * 100}%`,
+          width: `${(1 + 2 * bleed) * 100}%`,
+          height: `${(1 + 2 * bleed) * 100}%`,
+          pointerEvents: "none", // ইভেন্ট root (hit) নেয়
+        }}
       />
     </div>
   )
@@ -185,6 +234,7 @@ export default function SoftBodyPortrait({
 
 type EngineHandle = {
   setFace: (name: string) => void
+  setPauseIdle: (v: boolean) => void
   destroy: () => void
 }
 
@@ -198,7 +248,7 @@ interface EngineOpts {
   frameKind: 0 | 1 | 2
   frameRadius: number
   frameCy: number
-  onInteract: (kind: "tap" | "pull" | "release" | "act", amount: number, detail?: string) => void
+  onInteract: (kind: "tap" | "pull" | "release" | "act" | "rub" | "hover" | "leave" | "shake", amount: number, detail?: string) => void
 }
 
 async function createEngine(
@@ -206,13 +256,16 @@ async function createEngine(
   hit: HTMLElement,
   opts: EngineOpts
 ): Promise<EngineHandle> {
-  const glCtx = canvas.getContext("webgl", {
+  // WebGL2 থাকলে NPOT (1400px) ছবিতেও mipmap চলে — ছোট করে দেখালে কিনারা ঝিরঝির করে না
+  const ctxOpts: WebGLContextAttributes = {
     alpha: true,
     antialias: false,
     premultipliedAlpha: true,
     preserveDrawingBuffer: false,
     powerPreference: "high-performance",
-  })
+  }
+  const gl2 = canvas.getContext("webgl2", ctxOpts) as WebGL2RenderingContext | null
+  const glCtx: WebGLRenderingContext | null = gl2 ?? canvas.getContext("webgl", ctxOpts)
   if (!glCtx) throw new Error("WebGL not available")
   const gl: WebGLRenderingContext = glCtx
 
@@ -284,9 +337,9 @@ async function createEngine(
 
   function swayStep(dt: number, pullX: number, pullY: number, active: boolean, bob: number) {
     // active = grab OR cursor gaze. bob only when idle act plays.
-    const targetX = active ? pullX * 0.10 : bob * Math.sin(performance.now() / 400) * 0.04
-    const targetY = active ? pullY * 0.07 : 0
-    const targetTilt = active ? pullX * 0.15 : bob * Math.sin(performance.now() / 380) * 0.06
+    const targetX = active ? pullX * 0.06 : bob * Math.sin(performance.now() / 400) * 0.04
+    const targetY = active ? pullY * 0.04 : 0
+    const targetTilt = (active ? pullX * 0.09 : bob * Math.sin(performance.now() / 380) * 0.06) + actTilt()
 
     head.xV += (targetX - head.x) * NECK_STIFF * dt - head.xV * NECK_DAMP * dt
     head.yV += (targetY - head.y) * NECK_STIFF * dt - head.yV * NECK_DAMP * dt
@@ -425,7 +478,8 @@ void main() {
   if (mask < 0.01) discard;
   if (vUv.x < -0.03 || vUv.x > 1.03 || vUv.y < -0.03 || vUv.y > 1.03) discard;
 
-  vec4 tex = texture2D(uTex, clamp(vUv, 0.0, 1.0));
+  // -0.5 bias: mipmap-এ ছবি যেন নরম/ঘোলা না হয়
+  vec4 tex = texture2D(uTex, clamp(vUv, 0.0, 1.0), -0.5);
   if (tex.a < 0.008) discard;
 
   if (uHasEyes > 0.5) {
@@ -463,7 +517,9 @@ void main() {
   rgb *= mix(vec3(1.0), vec3(0.9, 0.82, 0.8), clamp(-stretch * 1.05, 0.0, 0.6) * uRelief);
 
   float alpha = tex.a * mask;
-  gl_FragColor = vec4(rgb * alpha, alpha);
+  // টেক্সচার UNPACK_PREMULTIPLY_ALPHA=1 দিয়ে আপলোড, তাই tex.rgb আগেই আলফা-গুণিত।
+  // এখানে আবার alpha দিয়ে গুণ করলে কিনারা দুবার গুণ হয়ে গাঢ় রেখা হতো — শুধু mask দিয়ে গুণ করছি।
+  gl_FragColor = vec4(rgb * mask, alpha);
 }`
 
   function compile(type: number, src: string) {
@@ -488,7 +544,7 @@ void main() {
   gl.useProgram(prog)
 
   function uni(name: string): WebGLUniformLocation {
-    const loc = gl.getUniformLocation(prog, name)
+    const loc = gl.getUniformLocation(prog!, name)
     if (!loc) throw new Error("missing uniform " + name)
     return loc
   }
@@ -552,7 +608,7 @@ void main() {
   let currentFace = opts.defaultFace
   let eyeSheet: WebGLTexture | null = null
 
-  function loadTex(url: string): Promise<WebGLTexture> {
+  function loadTex(url: string, mipmap = true): Promise<WebGLTexture> {
     return new Promise((resolve, reject) => {
       const img = new Image()
       img.crossOrigin = "anonymous"
@@ -562,7 +618,12 @@ void main() {
         gl.bindTexture(gl.TEXTURE_2D, tex)
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        if (gl2 && mipmap) {
+          gl.generateMipmap(gl.TEXTURE_2D)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+        } else {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        }
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -578,13 +639,17 @@ void main() {
       try { textures[name] = await loadTex(url) } catch (e) { console.warn(e) }
     })
   )
+  // defaultFace ফাইল না থাকলে (যেমন smile.webp) আইডল-যোগ্য নিরপেক্ষ ফেসে ফিরবে
   if (!textures[currentFace]) {
     const keys = Object.keys(textures)
-    if (keys.length) currentFace = keys[0]
+    const fb = ["deadpan", "smile", ...(opts.eyes?.faces ?? [])].find((k) => textures[k])
+    currentFace = fb ?? keys[0]
   }
+  const restFace = currentFace
+  let wantedFace = opts.defaultFace
 
   if (opts.eyes?.src) {
-    try { eyeSheet = await loadTex(opts.eyes.src) } catch { eyeSheet = null }
+    try { eyeSheet = await loadTex(opts.eyes.src, false) } catch { eyeSheet = null }
   }
 
   const eyeState = {
@@ -624,6 +689,13 @@ void main() {
   let lastInteract = performance.now()
   let nextIdle = lastInteract + IDLE_AFTER_MS
   let lastActName = ""
+  let pauseIdleFlag = false
+  // ঝাঁকানোর হিসাব
+  let shakeDir = 0
+  let shakeCount = 0
+  let shakeT0 = 0
+  let shakeLastX = 0
+  let lastShakeEmit = 0
 
   function parseFrames(raw: ActFrame[]) {
     return raw.map((f) => {
@@ -658,7 +730,7 @@ void main() {
       act.t0 = now
       if (act.idx >= act.frames.length) {
         act = null
-        currentFace = opts.defaultFace in textures ? opts.defaultFace : currentFace
+        currentFace = textures[wantedFace] ? wantedFace : restFace
         scheduleIdle(now)
         return 0
       }
@@ -668,13 +740,18 @@ void main() {
     return act.bob
   }
 
+  function actTilt() {
+    if (!act) return 0
+    return act.frames[act.idx].tilt ?? 0
+  }
+
   function scheduleIdle(now: number) {
     const [lo, hi] = IDLE_EVERY_MS
     nextIdle = now + lo + Math.random() * (hi - lo)
   }
 
   function maybeIdle(now: number) {
-    if (act || grabbing || now < nextIdle) return
+    if (pauseIdleFlag || act || grabbing || now < nextIdle) return
     if (now - lastInteract < IDLE_AFTER_MS) {
       scheduleIdle(now)
       return
@@ -727,6 +804,12 @@ void main() {
   let lastRub = { x: G / 2, y: G / 2 }
   let pullAmount = 0
   let cursorUV = { x: 0.5, y: 0.45 }
+  // চোখের জন্য: গোটা পেজের কার্সর (ক্যানভাসের বাইরেও), -1..1 এ স্যাচুরেটেড
+  let gazeTarget = { x: 0, y: 0 }
+  let gaze = { x: 0, y: 0 }
+  let rubAccum = 0
+  let lastRubEmit = 0
+  let lastMoveAt = 0
   let lastT = 0
   let needsShade = true
   let running = true
@@ -761,7 +844,7 @@ void main() {
     lastInteract = performance.now()
     if (act) {
       act = null
-      if (textures[opts.defaultFace]) currentFace = opts.defaultFace
+      currentFace = textures[wantedFace] ? wantedFace : restFace
     }
     scheduleIdle(lastInteract)
   }
@@ -772,6 +855,7 @@ void main() {
     const g = toGrid(e.clientX, e.clientY)
     grabbing = true
     moved = false
+    shakeLastX = g.x; shakeDir = 0; shakeCount = 0; shakeT0 = performance.now()
     pointer = { x: g.x, y: g.y, px: g.x, py: g.y }
     lastGrid = { ...g }
     grabStart = { ...g }
@@ -782,16 +866,60 @@ void main() {
     // every click to count twice in FacePlushieSoft's combo detector.
   }
 
+  function onWindowMove(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect()
+    if (r.width < 1) return
+    // চোখের কেন্দ্র ≈ ক্যানভাসের (0.5, 0.38)
+    const ex = r.left + r.width * 0.5
+    const ey = r.top + r.height * 0.38
+    gazeTarget = {
+      x: Math.tanh((e.clientX - ex) / (r.width * 0.42)),
+      y: Math.tanh((e.clientY - ey) / (r.height * 0.42)),
+    }
+    lastMoveAt = performance.now()
+    if (!grabbing && e.target === hit) { /* hit-এর onMove আলাদা হ্যান্ডেল করে */ }
+  }
+  function onLeaveDoc() { gazeTarget = { x: 0, y: 0 } }
+
   function onMove(e: PointerEvent) {
     const g = toGrid(e.clientX, e.clientY)
     if (!grabbing) {
+      lastInteract = performance.now()
+      const sp = Math.hypot(g.x - pointer.x, g.y - pointer.y)
       pointer = { x: g.x, y: g.y, px: pointer.x, py: pointer.y }
+      // ঘষাঘষি: দ্রুত বারবার ঘোরালে বিরক্ত হবে
+      rubAccum = Math.min(60, rubAccum + sp)
+      const nowT = performance.now()
+      if (rubAccum > 38 && nowT - lastRubEmit > 2600) {
+        lastRubEmit = nowT
+        rubAccum = 0
+        act = null
+        opts.onInteract("rub", 1)
+      }
       return
     }
     // শুরুর বিন্দু থেকে মোট দূরত্ব দেখে ঠিক করি এটা টান নাকি ক্লিক
     // (আগে প্রতি ইভেন্টের দূরত্ব দেখা হতো, ধীরে টানলে টান ধরা পড়ত না)
     const dist = Math.hypot(g.x - grabStart.x, g.y - grabStart.y)
     if (!moved && dist > 1.8) moved = true
+    // ঝাঁকানো: ধরে বারবার দিক বদলালে
+    {
+      const nowS = performance.now()
+      const dxs = g.x - shakeLastX
+      shakeLastX = g.x
+      if (Math.abs(dxs) > 0.5) {
+        const dir = dxs > 0 ? 1 : -1
+        if (nowS - shakeT0 > 1100) { shakeT0 = nowS; shakeCount = 0 }
+        if (shakeDir !== 0 && dir !== shakeDir) shakeCount++
+        shakeDir = dir
+        if (shakeCount >= 5 && nowS - lastShakeEmit > 3000) {
+          lastShakeEmit = nowS
+          shakeCount = 0
+          act = null
+          opts.onInteract("shake", 1)
+        }
+      }
+    }
     const r = rubber(g)
     pointer = { x: r.x, y: r.y, px: lastRub.x, py: lastRub.y }
     lastRub = r
@@ -809,6 +937,12 @@ void main() {
     else opts.onInteract("tap", 0)
   }
 
+  window.addEventListener("pointermove", onWindowMove, { passive: true })
+  document.documentElement.addEventListener("pointerleave", onLeaveDoc)
+  const onEnter = (e: PointerEvent) => { if (e.pointerType === "mouse") opts.onInteract("hover", 0) }
+  const onLeave = (e: PointerEvent) => { if (e.pointerType === "mouse" && !grabbing) opts.onInteract("leave", 0) }
+  hit.addEventListener("pointerenter", onEnter)
+  hit.addEventListener("pointerleave", onLeave)
   hit.addEventListener("pointerdown", onDown)
   hit.addEventListener("pointermove", onMove)
   hit.addEventListener("pointerup", onUp)
@@ -823,10 +957,13 @@ void main() {
   document.addEventListener("visibilitychange", onVis)
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr))
-    const h = Math.max(1, Math.round(canvas.clientHeight * dpr))
-    if (canvas.width !== w || canvas.height !== h) {
+    // getBoundingClientRect প্যারেন্টের CSS scale() ধরে; clientWidth ধরে না।
+    // আগে clientWidth নেওয়ায় ছবি কম রেজোলিউশনে এঁকে টেনে বড় করা হতো (ঝাপসা)।
+    const dpr = Math.min(window.devicePixelRatio || 1, 3)
+    const rect = canvas.getBoundingClientRect()
+    const w = Math.max(1, Math.min(2048, Math.round(rect.width * dpr)))
+    const h = Math.max(1, Math.min(2048, Math.round(rect.height * dpr)))
+    if (Math.abs(canvas.width - w) > 2 || Math.abs(canvas.height - h) > 2) {
       canvas.width = w
       canvas.height = h
       gl.viewport(0, 0, w, h)
@@ -858,7 +995,7 @@ void main() {
     gl.bindTexture(gl.TEXTURE_2D, faceTex)
     gl.uniform1i(U.tex, 0)
 
-    const hasEyes = !!(eyeSheet && opts.eyes)
+    const hasEyes = eyesOn()
     gl.uniform1f(U.hasEyes, hasEyes ? 1 : 0)
     if (hasEyes && opts.eyes && eyeSheet) {
       gl.activeTexture(gl.TEXTURE1)
@@ -888,11 +1025,18 @@ void main() {
     gl.drawElements(gl.TRIANGLES, tris.length, gl.UNSIGNED_SHORT, 0)
   }
 
+  function eyesOn() {
+    return !!(eyeSheet && opts.eyes && (!opts.eyes.faces || opts.eyes.faces.includes(currentFace)))
+  }
+
   function updateGaze(now: number, dt: number) {
+    rubAccum = Math.max(0, rubAccum - dt * 14)
+    // স্প্রিং-স্মুদ গেজ: হঠাৎ ঝাঁকুনি নয়, চোখ দ্রুত কিন্তু নরম ভাবে অনুসরণ করে
+    const k = Math.min(1, dt * 16)
+    gaze.x += (gazeTarget.x - gaze.x) * k
+    gaze.y += (gazeTarget.y - gaze.y) * k
     if (!opts.eyes || !eyeSheet) return
-    const dx = Math.max(-1, Math.min(1, (cursorUV.x - 0.5) * 2.2))
-    const dy = Math.max(-1, Math.min(1, (cursorUV.y - 0.42) * 2.0))
-    const cell = pickLookCell(dx, dy)
+    const cell = pickLookCell(gaze.x, gaze.y)
     if (cell !== eyeState.to) {
       eyeState.from = eyeState.to
       eyeState.to = cell
@@ -937,11 +1081,11 @@ void main() {
     const hvx = (pointer.x - pointer.px) / Math.max(elapsed, 0.001)
     const hvy = (pointer.y - pointer.py) / Math.max(elapsed, 0.001)
     // Always lean toward cursor (stronger when no eye sheet) so gaze feels alive
-    const lookX = (cursorUV.x - 0.5) * 2
-    const lookY = (cursorUV.y - 0.42) * 2
+    const lookX = gaze.x
+    const lookY = gaze.y
     const pullX = grabbing ? (pointer.x - G * 0.5) / G : lookX * 0.55
     const pullY = grabbing ? (pointer.y - G * 0.45) / G : lookY * 0.35
-    const gazeActive = grabbing || Math.hypot(lookX, lookY) > 0.02
+    const gazeActive = grabbing || (now - lastMoveAt < 1400 && Math.hypot(lookX, lookY) > 0.02)
 
     const busy = grabbing || act || energy > 0.08 || gazeActive
     if (busy || energy > 0.002) {
@@ -966,16 +1110,28 @@ void main() {
 
   return {
     setFace(name: string) {
-      if (textures[name] && !act) currentFace = name
+      wantedFace = name
+      if (!act) currentFace = textures[name] ? name : restFace
+    },
+    setPauseIdle(v: boolean) {
+      pauseIdleFlag = v
+      if (v) {
+        act = null
+        currentFace = textures[wantedFace] ? wantedFace : restFace
+      }
     },
     destroy() {
       running = false
       cancelAnimationFrame(raf)
+      hit.removeEventListener("pointerenter", onEnter)
+      hit.removeEventListener("pointerleave", onLeave)
       hit.removeEventListener("pointerdown", onDown)
       hit.removeEventListener("pointermove", onMove)
       hit.removeEventListener("pointerup", onUp)
       hit.removeEventListener("pointercancel", onUp)
       document.removeEventListener("visibilitychange", onVis)
+      window.removeEventListener("pointermove", onWindowMove)
+      document.documentElement.removeEventListener("pointerleave", onLeaveDoc)
       settle()
       Object.values(textures).forEach((t) => gl.deleteTexture(t))
       if (eyeSheet) gl.deleteTexture(eyeSheet)

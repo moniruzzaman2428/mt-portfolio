@@ -26,10 +26,10 @@ export default function About() {
       <div className="container-mt">
         <SectionTitle eyebrow="About me" title="Get to know the person" accent="behind the code" />
 
-        <div className="grid items-start gap-14 lg:grid-cols-5">
+        <div className="grid items-start gap-14 lg:grid-cols-12">
           {/* Photo card */}
-          <Reveal className="lg:col-span-2">
-            <div className="mx-auto max-w-sm">
+          <Reveal className="lg:col-span-5">
+            <div className="mx-auto max-w-md">
               <div className="relative">
                 <PortraitCard
                   tagLabel="Hire me"
@@ -66,7 +66,7 @@ export default function About() {
           </Reveal>
 
           {/* Details */}
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-7">
             <Reveal>
               <h3 className="mb-3 text-2xl font-bold text-white">{site.about.title}</h3>
               <p className="mb-6 h-8 text-lg text-mt1">

@@ -1,35 +1,19 @@
 "use client"
 
 /**
- * Drop-in replacement for FacePlushie using WebGL soft-body.
- * Supports eyes, idle yawn/whistle, circular clip.
+ * FacePlushieSoft — rameerez-স্টাইল নরম-শরীর পোর্ট্রেট
+ *  • চোখ কার্সরের দিকে তাকায় (গোটা পেজে, ক্যানভাসের বাইরেও) + পলক ফেলে
+ *  • ট্যাপ / টান / ঘষা / ছেড়ে দেওয়ায় আলাদা আলাদা এক্সপ্রেশন
+ *  • আইডল অ্যাক্ট: yawn, whistle, sleepy, think, curious, wink, suspicious, woozy
+ *  • হোভারে স্থির থাকলে চোখ টিপ → হাসি; ঝাঁকালে মাথা ঘোরে; ৩০ সেকেন্ড চুপ থাকলে ঘুমিয়ে পড়ে, নড়লে চমকে জাগে
  *
- * চোখ চালু করতে: public/face/eyes.webp বানিয়ে নিচে EYES আনকমেন্ট করো।
- * Sheet না থাকলে মাথা কার্সরের দিকে হেলে gaze করে (ইঞ্জিনে বিল্ট-ইন)।
+ * চোখের শিট: public/face/eyes.webp (scripts/make-eyes.py দিয়ে deadpan.webp থেকে বানানো)।
+ * চোখ ঘোরে শুধু REST_FACE-এ — বিশ্রামের ফেস = smile (হাসিমুখ)।
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import SoftBodyPortrait, {
-  type EyesConfig,
-  type ActsMap,
-} from "./SoftBodyPortrait"
-
-const FACE_DIR = "/face"
-
-const FACE_URLS: Record<string, string> = {
-  smile: `${FACE_DIR}/smile.webp`,
-  shock: `${FACE_DIR}/shock.webp`,
-  ouch: `${FACE_DIR}/ouch.webp`,
-  annoyed: `${FACE_DIR}/annoyed.webp`,
-  dizzy: `${FACE_DIR}/dizzy.webp`,
-  deadpan: `${FACE_DIR}/deadpan.webp`,
-  "yawn-1": `${FACE_DIR}/yawn-1.webp`,
-  "yawn-2": `${FACE_DIR}/yawn-2.webp`,
-  "yawn-3": `${FACE_DIR}/yawn-3.webp`,
-  "yawn-4": `${FACE_DIR}/yawn-4.webp`,
-  "whistle-1": `${FACE_DIR}/whistle-1.webp`,
-  "whistle-2": `${FACE_DIR}/whistle-2.webp`,
-}
+import SoftBodyPortrait, { type EyesConfig, type ActsMap } from "./SoftBodyPortrait"
+import { FACE_URLS, REST_FACE } from "@/lib/faces"
 
 const ACTS: ActsMap = {
   yawn: {
@@ -50,38 +34,94 @@ const ACTS: ActsMap = {
     ],
     bob: 1,
   },
+  // ঘুম-ঘুম: আধবোজা → বন্ধ চোখ, মাথা একপাশে ঢলে
+  sleepy: {
+    frames: [
+      { show: "drowsy", fade: 220, hold: 1100, tilt: 0.07 },
+      { show: "sleep", fade: 200, hold: 1000, tilt: 0.09 },
+      { show: "drowsy", fade: 200, hold: 450, tilt: 0.04 },
+    ],
+  },
+  // ভাবছে: ওপরে তাকায়, তারপর পাশে
+  think: {
+    frames: [
+      { show: "think", fade: 160, hold: 1500, tilt: -0.05 },
+      { show: "whistle-1", fade: 140, hold: 700, tilt: 0.03 },
+      { show: REST_FACE, fade: 140, hold: 300 },
+    ],
+  },
+  // কৌতূহলী: এপাশ-ওপাশ তাকায়, মাথা হেলায়
+  curious: {
+    frames: [
+      { show: "whistle-1", fade: 140, hold: 900, tilt: -0.06 },
+      { show: REST_FACE, fade: 120, hold: 350 },
+      { show: "whistle-2", fade: 140, hold: 900, tilt: 0.06 },
+    ],
+  },
+  // চোখ টিপ
+  wink: {
+    frames: [
+      { show: "smile-wink-r", fade: 110, hold: 750, tilt: 0.04 },
+      { show: REST_FACE, fade: 110, hold: 250 },
+      { show: "smile-wink-l", fade: 110, hold: 700, tilt: -0.04 },
+    ],
+  },
+  // সন্দেহ: ভুরু কুঁচকে তাকায়
+  suspicious: {
+    frames: [
+      { show: "annoyed", fade: 160, hold: 1100, tilt: -0.03 },
+      { show: REST_FACE, fade: 140, hold: 450 },
+      { show: "annoyed", fade: 140, hold: 600, tilt: 0.03 },
+    ],
+  },
+  // মাথা ঘোরা
+  woozy: {
+    frames: [
+      { show: "dizzy", fade: 180, hold: 900, tilt: 0.05 },
+      { show: "dizzy", fade: 120, hold: 700, tilt: -0.05 },
+      { show: REST_FACE, fade: 160, hold: 300 },
+    ],
+    bob: 1,
+  },
 }
 
 /**
- * Eye sprite sheet — শুধু তখনই চালু করো যখন /face/eyes.webp আছে।
- *
- * Sheet ফরম্যাট (রামেজ স্টাইল):
- *   প্রতিটা cell = বাম চোখ | ডান চোখ পাশাপাশি
- *   cell-এর বাইরে resting face (যাতে শুধু চোখ বদলায়)
- *
- * left/right = smile.webp-এ চোখের UV বক্স [u, v, w, h] (0–1)
+ * চোখের শিট: 7×6 cell, প্রতিটা cell = বাম চোখ | ডান চোখ
+ * সারি 0-4 = দৃষ্টির গ্রিড (7 কলাম × 5 সারি), cell 35 = আধবোজা, 36 = বোজা
+ * left/right = deadpan.webp-এ চোখের বক্স (UV)
  */
-const EYES: EyesConfig | null = null
+const COLS = 7
+const GAZE_ROWS = 5
+const looks: Record<number, [number, number]> = {}
+for (let r = 0; r < GAZE_ROWS; r++) {
+  for (let c = 0; c < COLS; c++) looks[r * COLS + c] = [(c - 3) / 3, (r - 2) / 2]
+}
 
-// চোখের শিট রেডি হলে এভাবে চালু করো:
-// const EYES: EyesConfig = {
-//   src: "/face/eyes.webp",
-//   cols: 5,
-//   rows: 2,
-//   left:  [0.38, 0.28, 0.12, 0.08],
-//   right: [0.52, 0.28, 0.12, 0.08],
-//   looks: {
-//     0: [0, 0],
-//     1: [-0.7, 0],
-//     2: [0.7, 0],
-//     3: [0, -0.6],
-//     4: [0, 0.5],
-//   },
-//   shut: 5,
-//   half: 6,
-// }
+const EYES: EyesConfig = {
+  src: "/face/eyes.webp",
+  cols: COLS,
+  rows: 6,
+  left: [0.39357, 0.29429, 0.08, 0.04286],
+  right: [0.53286, 0.29429, 0.08, 0.04286],
+  looks,
+  half: 35,
+  shut: 36,
+  faces: [REST_FACE],
+}
+
+/**
+ * বৃত্ত-ফ্রেম ও ক্যানভাস-ব্লিড — PortraitCard এর CSS বৃত্ত এই দুই মান থেকেই frameBox() দিয়ে বের হয়।
+ *   radius/cy : শেডারের বৃত্ত (ইমেজ UV, ইমেজ-প্রস্থের ভগ্নাংশ)
+ *   bleed     : ক্যানভাস root-এর চেয়ে প্রতি পাশে কতটা বড়; বাড়ালে বৃত্ত বড় দেখায়
+ *               (বৃত্তের ব্যাস ≈ 2·radius·(1+2·bleed)/(1+2·PAD) — এখন root-এর ≈ ৮৪%)
+ */
+export const PORTRAIT_FRAME = { radius: 0.44, cy: 0.56 }
+export const PORTRAIT_BLEED = 0.225
 
 const COMBO_WINDOW_MS = 1500
+const SLEEP_AFTER_MS = 30000
+const WINK_AFTER_MS = 1700
+const SMILE_AFTER_MS = 6500
 
 /** mp3 ছাড়াই স্কুইক শব্দ (WebAudio) */
 function playSqueak(ctx: AudioContext, pitch = 1) {
@@ -108,22 +148,45 @@ function playSqueak(ctx: AudioContext, pitch = 1) {
   osc.stop(t + 0.22)
 }
 
-export default function FacePlushieSoft({ muted = false }: { muted?: boolean }) {
-  const [face, setFace] = useState("smile")
+interface Props {
+  muted?: boolean
+  /** true হলে বিশ্রামে বেশি হাসিখুশি মুখ (যেমন "Hire me"-তে হোভার) */
+  happy?: boolean
+  /** ফেস বদলালে জানায় — স্টিকারের লেখা বদলানোর জন্য */
+  onFace?: (face: string) => void
+}
+
+export default function FacePlushieSoft({ muted = false, happy = false, onFace }: Props) {
+  const [face, setFace] = useState(REST_FACE)
+  const [sleeping, setSleeping] = useState(false)
+  const sleepingRef = useRef(false)
   const combo = useRef({ count: 0, last: 0 })
   const timers = useRef<number[]>([])
+  const hoverTimers = useRef<number[]>([])
+  const sleepTimer = useRef<number | null>(null)
+  const hoverFace = useRef(false)
+  const lockUntil = useRef(0)
   const audioCtx = useRef<AudioContext | null>(null)
+
+  useEffect(() => {
+    onFace?.(face)
+  }, [face, onFace])
 
   const clearTimers = useCallback(() => {
     timers.current.forEach(clearTimeout)
     timers.current = []
   }, [])
+  const clearHover = useCallback(() => {
+    hoverTimers.current.forEach(clearTimeout)
+    hoverTimers.current = []
+  }, [])
 
   const later = useCallback((fn: () => void, ms: number) => {
     timers.current.push(window.setTimeout(fn, ms))
   }, [])
-
-  useEffect(() => () => clearTimers(), [clearTimers])
+  const laterHover = useCallback((fn: () => void, ms: number) => {
+    hoverTimers.current.push(window.setTimeout(fn, ms))
+  }, [])
 
   const squeak = useCallback(
     (pitch = 1) => {
@@ -142,23 +205,129 @@ export default function FacePlushieSoft({ muted = false }: { muted?: boolean }) 
     [muted]
   )
 
+  // ── ঘুম: কিছুক্ষণ কিছু না করলে ঘুমিয়ে পড়ে, নড়লে চমকে জাগে ──
+  const wake = useCallback(() => {
+    if (!sleepingRef.current) return
+    sleepingRef.current = false
+    setSleeping(false)
+    clearTimers()
+    setFace("shock")
+    later(() => setFace("drowsy"), 650)
+    later(() => setFace(REST_FACE), 1300)
+  }, [clearTimers, later])
+
+  const goSleep = useCallback(() => {
+    sleepingRef.current = true
+    setSleeping(true)
+    clearTimers()
+    clearHover()
+    setFace("drowsy")
+    later(() => {
+      if (sleepingRef.current) setFace("sleep")
+    }, 2200)
+  }, [clearHover, clearTimers, later])
+
+  useEffect(() => {
+    const arm = () => {
+      if (sleepTimer.current) clearTimeout(sleepTimer.current)
+      sleepTimer.current = window.setTimeout(goSleep, SLEEP_AFTER_MS)
+    }
+    const onActivity = () => {
+      if (sleepingRef.current) wake()
+      arm()
+    }
+    const evs = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"] as const
+    evs.forEach((e) => window.addEventListener(e, onActivity, { passive: true }))
+    arm()
+    return () => {
+      evs.forEach((e) => window.removeEventListener(e, onActivity))
+      if (sleepTimer.current) clearTimeout(sleepTimer.current)
+      clearTimers()
+      clearHover()
+    }
+  }, [clearHover, clearTimers, goSleep, wake])
+
   const onInteract = useCallback(
-    (kind: "tap" | "pull" | "release" | "act", amount: number, _detail?: string) => {
+    (
+      kind: "tap" | "pull" | "release" | "act" | "rub" | "hover" | "leave" | "shake",
+      amount: number,
+      _detail?: string
+    ) => {
       if (kind === "act") return
+      const now = performance.now()
+
+      // ── হোভার: স্থির থাকলে চোখ টিপ, আরও থাকলে হাসি ──
+      if (kind === "hover") {
+        if (sleepingRef.current) return
+        clearHover()
+        laterHover(() => {
+          hoverFace.current = true
+          setFace(Math.random() < 0.5 ? "smile-wink-l" : "smile-wink-r")
+          laterHover(() => {
+            setFace(REST_FACE)
+            hoverFace.current = false
+          }, 750)
+        }, WINK_AFTER_MS)
+        laterHover(() => {
+          hoverFace.current = true
+          setFace("smile-happy")
+          laterHover(() => {
+            setFace(REST_FACE)
+            hoverFace.current = false
+          }, 1600)
+        }, SMILE_AFTER_MS)
+        return
+      }
+      if (kind === "leave") {
+        clearHover()
+        if (hoverFace.current) {
+          hoverFace.current = false
+          setFace(REST_FACE)
+        }
+        return
+      }
+
+      // বাকি সব ইন্টারঅ্যাকশনে হোভারের টাইমার বাতিল
+      clearHover()
+      hoverFace.current = false
+
+      // ঝাঁকালে মাথা ঘোরে
+      if (kind === "shake") {
+        clearTimers()
+        lockUntil.current = now + 2000
+        setFace("dizzy")
+        squeak(0.7)
+        later(() => {
+          setFace("deadpan")
+          later(() => setFace(REST_FACE), 800)
+        }, 1700)
+        return
+      }
+      if (now < lockUntil.current && (kind === "pull" || kind === "release")) return
 
       clearTimers()
-      const now = performance.now()
+
+      // ঘষাঘষি → বিরক্ত, তারপর ডেডপ্যান, তারপর স্বাভাবিক
+      if (kind === "rub") {
+        setFace("annoyed")
+        later(() => {
+          setFace("deadpan")
+          later(() => setFace(REST_FACE), 700)
+        }, 1100)
+        return
+      }
 
       if (kind === "tap") {
         combo.current.count =
           now - combo.current.last < COMBO_WINDOW_MS ? combo.current.count + 1 : 1
         combo.current.last = now
         const n = combo.current.count
-        setFace(n >= 6 ? "dizzy" : n >= 3 ? "annoyed" : "ouch")
-        squeak()
+        // 1 ouch → 2 shock → 3-5 annoyed → 6+ dizzy
+        setFace(n >= 6 ? "dizzy" : n >= 3 ? "annoyed" : n === 2 ? "shock" : "ouch")
+        squeak(n >= 3 ? 0.8 : 1)
         later(() => {
-          setFace(n >= 3 ? "deadpan" : "smile")
-          later(() => setFace("smile"), 900)
+          setFace(n >= 3 ? "deadpan" : REST_FACE)
+          later(() => setFace(REST_FACE), 900)
         }, n >= 6 ? 1600 : 700)
         return
       }
@@ -168,28 +337,30 @@ export default function FacePlushieSoft({ muted = false }: { muted?: boolean }) 
         return
       }
 
-      // ছেড়ে দিলে সবসময় "ouch", বেশি টানলে একটু পরে deadpan হয়ে তারপর smile
+      // ছেড়ে দিলে "ouch", বেশি টানলে একটু পরে deadpan হয়ে তারপর স্বাভাবিক
       setFace("ouch")
       squeak(0.85 + amount * 0.7)
       later(() => {
-        setFace(amount > 0.6 ? "deadpan" : "smile")
-        if (amount > 0.6) later(() => setFace("smile"), 800)
+        setFace(amount > 0.6 ? "deadpan" : REST_FACE)
+        if (amount > 0.6) later(() => setFace(REST_FACE), 800)
       }, 900)
     },
-    [clearTimers, later, squeak]
+    [clearHover, clearTimers, later, laterHover, squeak]
   )
 
   return (
     <SoftBodyPortrait
       faces={FACE_URLS}
-      defaultFace={face}
+      defaultFace={happy && face === REST_FACE ? "smile-happy" : face}
       eyes={EYES}
       acts={ACTS}
       firstAct="yawn"
       muted={muted}
+      pauseIdle={sleeping}
       frameKind={1}
-      frameRadius={0.44}
-      frameCy={0.56}
+      frameRadius={PORTRAIT_FRAME.radius}
+      frameCy={PORTRAIT_FRAME.cy}
+      bleed={PORTRAIT_BLEED}
       onInteract={onInteract}
       className="absolute inset-0"
     />
